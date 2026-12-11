@@ -7,6 +7,8 @@ plugins {
 }
 
 kotlin {
+    val coroutines = "org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0"
+
     android {
         namespace = "com.mtzaquia.continuum"
         compileSdk = 37
@@ -24,6 +26,14 @@ kotlin {
             rootPackage = "com.mtzaquia.continuum"
             swiftPackageIntegration {}
         }
+    }
+
+    sourceSets.commonMain.dependencies {
+        implementation(coroutines)
+    }
+
+    sourceSets.androidMain.dependencies {
+        api(coroutines)
     }
 
     sourceSets.commonTest.dependencies {

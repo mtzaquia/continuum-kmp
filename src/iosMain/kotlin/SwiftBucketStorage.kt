@@ -24,6 +24,6 @@ class Entry(val key: Key, val value: Payload)
 class OrderedItems(input: List<Entry>) {
     private val items = IndexedBucket.Items(input, Entry::key)
     val size get() = items.size
-    fun at(index: Int): Payload = items.at(index).value
-    fun find(id: Key): Payload? = items[id]?.value
+    fun at(index: Int): Payload = items[index].value
+    fun find(id: Key): Payload? = items.byId(id)?.value
 }

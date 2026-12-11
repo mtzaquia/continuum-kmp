@@ -7,14 +7,14 @@ import kotlin.native.HiddenFromObjC
 @OptIn(ExperimentalObjCRefinement::class)
 @HiddenFromObjC
 class IndexedBucket<ID, Item>(private val id: (Item) -> ID) {
-    class Items<ID, Item> internal constructor(input: List<Item>, id: (Item) -> ID) : Iterable<Item> {
-        private val byID = input.associateBy(id)
-        private val ordered = buildList(byID.size) { addAll(byID.values) }
+    class Items<ID, Item> internal constructor(input: List<Item>, id: (Item) -> ID) : AbstractList<Item>() {
+        private val itemsById = input.associateBy(id)
+        private val ordered = itemsById.values.toList()
 
-        val size: Int get() = ordered.size
-        fun at(index: Int): Item = ordered[index]
-        operator fun get(id: ID): Item? = byID[id]
-        override fun iterator(): Iterator<Item> = ordered.iterator()
+        override val size: Int get() = ordered.size
+        override fun get(index: Int): Item = ordered[index]
+
+        fun byId(id: ID): Item? = itemsById[id]
     }
 
     private val bucket = Bucket<Items<ID, Item>>()

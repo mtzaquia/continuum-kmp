@@ -17,9 +17,17 @@ class IndexedBucketTest {
         val items = (bucket.snapshots.value.value as SnapshotValue.Available).value
 
         bucket.reset()
-        assertEquals(listOf(edited, b), items.toList())
-        assertEquals(edited, items["a"])
-        assertNull(items["missing"])
+        assertEquals(listOf(edited, b), items)
+        assertEquals(edited, items.byId("a"))
+        assertNull(items.byId("missing"))
         assertEquals(SnapshotValue.Unavailable, bucket.snapshots.value.value)
+    }
+
+    @Test
+    fun integerIdsAreIndependentOfListPositions() {
+        val items = IndexedBucket.Items(listOf(1, 0)) { it }
+
+        assertEquals(1, items[0])
+        assertEquals(0, items.byId(0))
     }
 }

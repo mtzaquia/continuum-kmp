@@ -1,0 +1,7 @@
+.gradle/
+.kotlin/
+.idea/
+build/
+SwiftPackage/
+local.properties
+.DS_Store

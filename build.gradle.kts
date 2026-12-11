@@ -40,3 +40,9 @@ kotlin {
         implementation(kotlin("test"))
     }
 }
+
+tasks.withType<Sync>().configureEach {
+    if (name == "exportDebugSwiftPackage" || name == "exportReleaseSwiftPackage") {
+        from("src/iosMain/swift") { into("Sources/Continuum") }
+    }
+}

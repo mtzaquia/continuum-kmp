@@ -30,6 +30,96 @@ class CompositionParityTest {
         }
     }
 
+    @Test fun errorChangesRecomputeBothLevelsOnceEvenWithAnUnchangedValue() = scenario {
+        val source = Source(Update(Available(1)))
+        var childCalls = 0
+        var parentCalls = 0
+        Composition(Input(source)) { childCalls++; it }.use { child ->
+            Composition(Input(child)) { parentCalls++; it }.use { parent ->
+                val errors = listOf(IllegalStateException("a"), IllegalStateException("b"), null)
+                for ((i, error) in errors.withIndex()) {
+                    source.snapshots.value = Update(Available(1), error)
+                    parent.load()
+                    assertEquals(1, parent.value.get())
+                    assertSame(error, (parent.error as? CompositionError)?.errors?.single())
+                    assertEquals(i + 2, childCalls)
+                    assertEquals(i + 2, parentCalls)
+                }
+            }
+        }
+    }
+
+    @Test fun blockedInputStillPublishesAnUpdatedAggregate() = scenario {
+        val missing = Source(Update<Int>(error = IllegalStateException("missing")))
+        val other = Source(Update(Available(1)))
+        Composition(Input(missing), Input(other)) { a, b -> a + b }.use { result ->
+            val updates = async(start = CoroutineStart.UNDISPATCHED) { result.updates.take(2).toList() }
+            other.snapshots.value = Update(Available(1), IllegalStateException("second"))
+            val latest = updates.await().last()
+            assertFalse(latest.value.isAvailable)
+            assertSame(result.error, latest.error)
+            assertEquals(listOf("missing", "second"), assertIs<CompositionError>(latest.error).errors.map { it.message })
+        }
+    }
+
+    @Test fun partitionRetryRetainsItsErrorUntilAnotherOutcomeArrives() = scenario {
+        for (seeded in listOf(false, true)) for (retryFails in listOf(false, true)) {
+            val first = IllegalStateException("first")
+            val started = CompletableDeferred<Unit>()
+            val reply = CompletableDeferred<Unit>()
+            var requests = 0
+            val parts = Partitioned { _: String ->
+                Bucket(
+                    local = if (seeded) LocalSource.memory(1) else LocalSource.memory(),
+                    remote = RemoteSource.snapshot {
+                        if (++requests == 1) throw first
+                        started.complete(Unit)
+                        reply.await()
+                        check(!retryFails) { "retry" }
+                        2
+                    },
+                )
+            }
+            val bucket = parts["a"]
+            Composition(Input(bucket)) { it }.use { result ->
+                result.load(CompositionLoadPolicy.RemoteWhenAvailable)
+                val firstOutcome = result.latest
+                val updates = async(start = CoroutineStart.UNDISPATCHED) { result.updates.take(3).toList() }
+                val retry = async { result.load(CompositionLoadPolicy.RemoteWhenAvailable) }
+                started.await()
+                assertEquals(firstOutcome, result.latest)
+                assertEquals(seeded, result.isLoaded)
+                assertSame(first, bucket.error)
+                reply.complete(Unit)
+                retry.await()
+                if (retryFails) assertEquals("retry", result.error?.message)
+                else assertEquals(Update(Available(2)), result.latest)
+                bucket.reset()
+                val observed = updates.await()
+                assertEquals(firstOutcome, observed.first())
+                assertFalse(observed[1].idle)
+                assertTrue(observed.last().idle)
+            }
+        }
+    }
+
+    @Test fun sharedSessionReusesACompletedFailureAcrossBranches() = scenario {
+        var calls = 0
+        val source = Source(Update<Int>(error = IllegalStateException("offline"))) { calls++ }
+        Composition(Input(source)) { it }.use { first ->
+            Composition(Input(source).optional()) { it ?: 0 }.use { later ->
+                val session = LoadSession(CompositionLoadPolicy.Automatic)
+                first.load(session)
+                later.load(session)
+                assertEquals(1, calls)
+                assertEquals(0, later.value.get())
+                assertNotNull(later.error)
+                later.loadForComposition(CompositionLoadPolicy.Local)
+                assertEquals(2, calls)
+            }
+        }
+    }
+
     @Test fun resetPrecedesSimultaneousSiblingFailureThroughNestedCompositions() = scenario {
         // Both readers see the same version, regardless of observation scheduling.
         val changed = MutableStateFlow(false)

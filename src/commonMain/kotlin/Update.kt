@@ -1,10 +1,6 @@
 package com.mtzaquia.continuum
 
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.*
 
 sealed class Availability<out T> {
     data object Unavailable : Availability<Nothing>()
@@ -52,23 +48,44 @@ internal data class Signal<out T>(
     val errors: List<Throwable> = listOfNotNull(update.error),
 )
 
+// StateFlow normally discards an equal replacement entirely. Keep the committed
+// instance for reads and new collectors, and conflate only at the observer boundary.
+private class Frame<T>(val signal: Signal<T>)
+
+@OptIn(kotlinx.coroutines.ExperimentalForInheritanceCoroutinesApi::class)
+private class Projection<T, V>(
+    private val frames: StateFlow<Frame<T>>,
+    private val select: (Signal<T>) -> V,
+) : StateFlow<V> {
+    override val value get() = select(frames.value.signal)
+    override val replayCache get() = listOf(value)
+    override suspend fun collect(collector: FlowCollector<V>): Nothing {
+        frames.map { select(it.signal) }.distinctUntilChanged().collect(collector)
+        error("StateFlow completed")
+    }
+}
+
 internal class Publication<T>(initial: Update<T>) {
-    private val current = MutableStateFlow(initial)
-    val snapshots = current.asStateFlow()
-    val signal = MutableStateFlow(Signal(initial))
+    private val frames = MutableStateFlow(Frame(Signal(initial)))
+    val snapshots: StateFlow<Update<T>> = Projection(frames) { it.update }
+    val signal: StateFlow<Signal<T>> = Projection(frames) { it }
+
+    // Retain a backlog only while a subscriber is behind. Late collectors see one current outcome.
+    private val events = MutableSharedFlow<Signal<T>>(replay = 1, extraBufferCapacity = Int.MAX_VALUE)
+        .apply { tryEmit(signal.value) }
 
     fun publish(update: Update<T>, reset: Boolean = false, refresh: Boolean = false,
                 errors: List<Throwable> = listOfNotNull(update.error)) {
         val old = signal.value.revision
         val revision = Revision(if (reset) old.reset + 1 else old.reset, if (refresh) old.refresh + 1 else old.refresh)
-        current.value = update
-        signal.value = Signal(update, revision, errors)
+        val next = Signal(update, revision, errors)
+        frames.value = Frame(next)
+        check(events.tryEmit(next))
     }
 
-    // Like beta.3 iteration, skip initial idle and retain a coalesced reset boundary.
     val updates: Flow<Update<T>> = flow {
         var previous: Signal<T>? = null
-        signal.collect { next ->
+        events.collect { next ->
             val prior = previous
             val cleared = prior != null && !prior.update.idle &&
                 (next.update.idle || prior.revision.reset != next.revision.reset)

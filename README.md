@@ -38,7 +38,7 @@ observer.cancel()
 ```
 
 - `snapshots` is a read-only `StateFlow<Update<T>>`. Each collector starts with the latest state, including idle. Equal updates are skipped and slow collectors can skip intermediate values.
-- `updates` mirrors beta.3 iteration. It skips initial idle and preserves a reset boundary before a replacement even if state changes coalesce.
+- `updates` mirrors beta.3 iteration. It skips initial idle and preserves a reset boundary before a replacement even if state changes coalesce. It buffers published updates for active collectors without a fixed limit. Cancel idle collectors to release their backlog.
 - `isLoading` and `loading` expose full snapshot progress separately. Paginated buckets also expose `pagination` and `paginationStates`.
 
 ## Choose capabilities

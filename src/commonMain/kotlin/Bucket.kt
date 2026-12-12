@@ -25,7 +25,7 @@ class Bucket<T, Op, R : RemoteKind> internal constructor(
     val loading = state.loading.asStateFlow()
     val isLoading get() = loading.value
     internal val pageState = state.pagination.asStateFlow()
-    internal val signal = state.publication.signal.asStateFlow()
+    internal val signal = state.publication.signal
     internal var clock: TimeSource
         get() = state.clock
         set(value) { state.clock = value }

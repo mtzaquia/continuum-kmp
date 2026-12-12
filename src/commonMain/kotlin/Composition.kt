@@ -88,7 +88,7 @@ class Composition<T> private constructor(
     val isLoading get() = loads.value > 0
     override val snapshots = output.snapshots
     val updates = output.updates
-    internal val signal = output.signal.asStateFlow()
+    internal val signal = output.signal
 
     init {
         recompute()

@@ -140,19 +140,23 @@ internal class Mutations<T>(private val state: BucketState<T>, private val loads
             persist(proposed, stored)
         }
 
-        override suspend fun acknowledge() {
+        override suspend fun acknowledge() = withContext(NonCancellable) {
             state.gate.withLock { lane.rollback = null }
         }
 
         override suspend fun confirm(edit: (Availability<T>) -> Availability<T>?): MutationResult {
-            val proposed = state.afterCommit {
-                if (state.lane !== lane) return MutationResult.Completed
-                val result = edit(state.published.update.value) ?: return MutationResult.Completed
-                loads.supersede()
-                publish(result, confirmed = true)
-                lane.rollback = null
-                result
-            }
+            // Once the endpoint has returned a confirmation, caller cancellation can no
+            // longer reject that edit. A reset still revokes this lane's right to publish.
+            val proposed = withContext(NonCancellable) {
+                state.afterCommit {
+                    if (state.lane !== lane) return@afterCommit null
+                    val result = edit(state.published.update.value) ?: return@afterCommit null
+                    loads.supersede()
+                    publish(result, confirmed = true)
+                    lane.rollback = null
+                    result
+                }
+            } ?: return MutationResult.Completed
             return try {
                 persist(proposed, null)
                 MutationResult.Completed

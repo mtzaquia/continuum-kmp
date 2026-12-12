@@ -4,6 +4,8 @@ Continuum shares a current snapshot between readers. A bucket can read local sto
 
 This is a Kotlin port of [Continuum 3.0.0-beta.3](https://github.com/mtzaquia/continuum/tree/v3.0.0-beta.3). The implementation and tests live in `commonMain` and `commonTest`. Gradle targets Android and Kotlin/Native for ARM64 iOS devices and simulators. Swift export and Swift packages are outside this project's current scope.
 
+The [compatibility review](docs/parity.md) maps each Swift suite to the Kotlin tests and explains the differences in observation, lifetime and diagnostics.
+
 ## Start with a bucket
 
 The examples use `com.mtzaquia.continuum.*`. Call suspending operations from a coroutine.

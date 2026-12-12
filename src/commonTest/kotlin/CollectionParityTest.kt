@@ -1,0 +1,135 @@
+package com.mtzaquia.continuum
+
+import com.mtzaquia.continuum.Availability.*
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.*
+import kotlin.test.*
+
+class CollectionParityTest {
+    private data class Card(val id: Int, val code: Int)
+    private val cards = listOf(Card(1, 10), Card(2, 20))
+
+    @Test fun sourcesOwnTheirIndexesAndReplacementCanReindexEqualElements() = scenario {
+        val byId = IdentifiedList(cards, Card::id)
+        val byCode = IdentifiedList(cards, Card::code)
+        val a = Bucket(LocalSource.memory(byId), name = "cards") { list: IdentifiedList<Int, Card> ->
+            MutationPlan.update { Available(list) }
+        }
+        val b = Bucket(LocalSource.memory(byId), name = "cards")
+        a.mutate(byCode)
+        assertEquals(cards.first(), a[10].get())
+        assertEquals(Unavailable, a[1])
+        assertEquals(cards.first(), b[1].get())
+        assertEquals(Unavailable, b[10])
+        assertEquals(listOf(10, 20), a.snapshots.first().value.get().ids)
+    }
+
+    @Test fun changedIdentifierIsVisibleOptimisticallyAndRevertedOnRejection() = scenario {
+        val entered = CompletableDeferred<Unit>()
+        val finish = CompletableDeferred<Unit>()
+        val seed = IdentifiedList(cards, Card::id)
+        val bucket = Bucket(LocalSource.memory(seed)) { id: Int ->
+            MutationPlan.updateItem(id, { it.copy(id = 3) }) {
+                entered.complete(Unit)
+                finish.await()
+                error("rejected")
+            }
+        }
+        val edit = async { runCatching { bucket.mutate(1) } }
+        entered.await()
+        assertEquals(Unavailable, bucket[1])
+        assertEquals(listOf(3, 2), bucket.value.get().ids)
+        assertEquals(10, bucket[3].get().code)
+        finish.complete(Unit)
+        assertTrue(edit.await().isFailure)
+        assertSame(seed, bucket.value.get())
+        assertEquals(Unavailable, bucket[3])
+    }
+
+    @Test fun inlineIndexedPageRetainsCustomLookupThroughObservationAndReset() = scenario {
+        val bucket = Bucket(remote = RemoteSource.initial(
+            first = { Page(IdentifiedList(cards, Card::code), 2) },
+            next = { Page(IdentifiedList(listOf(Card(3, 10)), Card::code), null) },
+        ))
+        repeat(2) {
+            bucket.load()
+            assertEquals(1, bucket[10].get().id)
+            bucket.loadNext()
+            val latest = bucket.updates.first().value.get()
+            assertEquals(listOf(10, 20), latest.ids)
+            assertEquals(3, latest.lookup(10).get().id)
+            bucket.reset()
+        }
+    }
+
+    @Test fun paginatedStoreReceivesEachWriteKindAndOwnsMergedValues() = scenario {
+        val changes = mutableListOf<LocalWrite<List<Int>>>()
+        var disk: Availability<List<Int>> = Unavailable
+        val remote = RemoteSource.initial(first = { Page(listOf(1), 2) }) { Page(listOf(it), null) }
+        val bucket = Bucket(
+            remote = remote,
+            local = PaginatedLocalSource.read({ disk }) { change ->
+                changes += change
+                disk = when (change) {
+                    is LocalWrite.InitialPage -> Available(change.value + 10)
+                    is LocalWrite.NextPage -> Available(disk.get() + change.value + 20)
+                    else -> change.payload
+                }
+                disk
+            },
+            mutate = { value: Int -> MutationPlan.update { Available(it + value) } },
+        )
+        bucket.load()
+        assertEquals(listOf(1, 10), bucket.value.get())
+        bucket.loadNext()
+        assertEquals(listOf(1, 10, 2, 20), bucket.value.get())
+        bucket.mutate(3)
+        bucket.reset()
+        assertEquals(listOf<LocalWrite<List<Int>>>(
+            LocalWrite.InitialPage(listOf(1)), LocalWrite.NextPage(listOf(2)),
+            LocalWrite.Replace(listOf(1, 10, 2, 20, 3)), LocalWrite.Clear,
+        ), changes)
+        assertEquals(Unavailable, disk)
+    }
+
+    @Test fun seededNestedPagesAndRepeatedInvalidationsClearBothCursorAndValue() = scenario {
+        data class Feed(val name: String, val items: IdentifiedList<Int, Card>)
+        val events = MutableSharedFlow<Unit>()
+        val local = PaginatedLocalSource.memory(
+            initial = Available(Feed("seed", IdentifiedList(emptyList(), Card::id))),
+            invalidations = events,
+        ) { old, page -> old.copy(items = old.items.appending(page.items)) }
+        val bucket = Bucket(
+            local = local,
+            remote = RemoteSource.initial(
+                first = { Page(Feed("first", IdentifiedList(cards, Card::id)), 2) },
+                next = { Page(Feed("second", IdentifiedList(listOf(Card(2, 50)), Card::id)), null) },
+            ),
+        )
+        assertEquals("seed", bucket.value.get().name)
+        assertFailsWith<InitialPageNotLoaded> { bucket.loadNext() }
+        repeat(2) { pass ->
+            bucket.load(LoadPolicy.Remote)
+            if (pass == 1) {
+                bucket.loadNext()
+                assertEquals("first", bucket.value.get().name)
+                assertEquals(50, bucket.value.get().items.lookup(2).get().code)
+            }
+            events.emit(Unit)
+            bucket.snapshots.first { it.idle }
+            assertFalse(bucket.pagination.hasNextPage)
+        }
+        bucket.close()
+        events.subscriptionCount.first { it == 0 }
+    }
+
+    @Test fun removalLeavesAnAvailableEmptyCollection() = scenario {
+        val bucket = Bucket(LocalSource.memory(IdentifiedList(cards, Card::id))) { _: Unit ->
+            MutationPlan.update { Available(IdentifiedList(emptyList(), Card::id)) }
+        }
+        bucket.mutate(Unit)
+        assertTrue(bucket.value.get().isEmpty())
+        assertFalse(bucket[1].isAvailable)
+        assertTrue(bucket.isLoaded)
+    }
+}

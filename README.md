@@ -87,7 +87,7 @@ Import `kotlin.time.Duration.Companion.minutes` for the duration above.
 
 ## Pagination and indexed snapshots
 
-Use a regular `List` to retain duplicates or an [IdentifiedList](src/commonMain/kotlin/IdentifiedList.kt) for stable IDs. Declare the remote separately so Kotlin infers the indexed collection before choosing a bucket overload.
+Use a regular `List` to retain duplicates or an [IdentifiedList](src/commonMain/kotlin/IdentifiedList.kt) for stable IDs. Read-only buckets can infer indexed pages inline. For a mutable bucket, declaring the remote separately lets Kotlin infer the exact type before it checks the mutation handler.
 
 ```kotlin
 data class Post(val id: Int, val title: String)
@@ -171,9 +171,10 @@ Use the Gradle wrapper with JDK 21 or later and Android SDK 37. The iOS tasks re
 ```sh
 ./gradlew testAndroidHostTest assembleAndroidMain
 ./gradlew iosSimulatorArm64Test compileKotlinIosArm64
+./gradlew checkApi -I tests/api/check.gradle.kts
 ```
 
-The Android library is written to `build/outputs/aar/continuum.aar`. For the Kotlin contracts and runnable examples, see the [shared tests](src/commonTest/kotlin).
+The Android library is written to `build/outputs/aar/continuum.aar`. For runnable examples, see the [shared tests](src/commonTest/kotlin). The optional API check compiles [consumer code](tests/api/Accepted.kt) against the Android library with no access to internal declarations. It also checks that the compiler rejects every marked misuse in [Rejected.kt](tests/api/Rejected.kt).
 
 ## Diagnostics
 

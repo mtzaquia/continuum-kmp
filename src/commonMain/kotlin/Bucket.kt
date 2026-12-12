@@ -13,7 +13,7 @@ class InconsistentStoredAvailability(name: String) : IllegalStateException("Unex
 class Bucket<T, Op, R : RemoteKind> internal constructor(
     name: String,
     local: LocalSource<T>,
-    remote: RemoteSource<T, *>?,
+    remote: RemoteSource<out T, *>?,
     private val plan: (Op) -> MutationPlan<T>,
 ) : UpdateSource<T>, AutoCloseable {
     private val state = BucketState(name, local, remote)
@@ -92,7 +92,7 @@ internal class Lane<T>(var rollback: Rollback<T>? = null) {
 internal class BucketState<T>(
     val name: String,
     val local: LocalSource<T>,
-    val remote: RemoteSource<T, *>?,
+    val remote: RemoteSource<out T, *>?,
 ) {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val gate = Mutex()

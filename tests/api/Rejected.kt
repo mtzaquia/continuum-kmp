@@ -1,0 +1,51 @@
+package consumer
+
+import com.mtzaquia.continuum.*
+
+private suspend fun invalid() {
+    val local = Bucket<Int>()
+    val snapshot = Bucket(remote = RemoteSource.snapshot { 1 })
+    val remote = RemoteSource.initial(first = { Page(1, "key") }, next = { Page(2, null) })
+    val pages = RemoteSource.initial(first = { Page(listOf(1), 1) }, next = { Page(listOf(it), null) })
+    val paged = Bucket(pages)
+    val mutable = Bucket(LocalSource.memory(3)) { add: Int -> MutationPlan.update { Availability.Available(it + add) } }
+    val text = LocalSource.memory("text")
+    val indexed = Bucket(LocalSource.memory(IdentifiedList(listOf(1)) { it }))
+
+    local.load(LoadPolicy.Remote) // reject
+    local.loadNext() // reject
+    local.pagination // reject
+    local.paginationStates // reject
+    local.mutate(1) // reject
+    snapshot.loadNext() // reject
+    snapshot.pagination // reject
+    snapshot.mutate(1) // reject
+    paged.mutate(1) // reject
+    paged[1] // reject
+    indexed["wrong key"] // reject
+    indexed.mutate(1) // reject
+    mutable.load(LoadPolicy.Remote) // reject
+    mutable.mutate("wrong operation") // reject
+    local.value = Availability.Available(1) // reject
+    local.snapshots.value = Update() // reject
+    local.snapshots.emit(Update()) // reject
+    local.request(LoadPolicy.Remote) // reject
+    snapshot.requestPage() // reject
+    Bucket(remote) // reject
+    Bucket(remote, text) // reject
+    Bucket(remote, LocalSource.memory(1)) // reject
+    Bucket(pages, LocalSource.memory(listOf(1))) // reject
+    Bucket(RemoteSource.snapshot { 1 }, PaginatedLocalSource.list<Int>()) // reject
+    Bucket(RemoteSource.snapshot<Int> { 1 }, text) // reject
+    val invalidKind: Bucket<Int, Nothing, RemoteKind.None> = snapshot // reject
+    val invalidOp: Bucket<Int, String, RemoteKind.None> = mutable // reject
+    val invalidPage: Bucket<Int, Nothing, RemoteKind.Paginated> = local // reject
+    val wrong: Availability<String> = indexed[1] // reject
+    val mixed: Update<Int> = text // reject
+    MutationPlan.update<Int> { "wrong" } // reject
+    RemoteSource.initial<Int, String>(first = { Page(1, 2) }, next = { Page(1, null) }) // reject
+    mutable.reset("key") // reject
+    local.loadForComposition(LoadPolicy.Local) // reject
+    Composition(Input(snapshot)) { it }.mutate(0) // reject
+    Partitioned { _: String -> local }[1] // reject
+}

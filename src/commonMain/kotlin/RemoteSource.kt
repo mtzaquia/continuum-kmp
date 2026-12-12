@@ -21,7 +21,7 @@ data class PaginationState(val isLoadingNextPage: Boolean = false, val hasNextPa
 data class Page<T, C : Any>(val value: T, val next: C?)
 
 internal typealias Fetch<T> = suspend () -> Response<T>
-internal data class Response<T>(val value: T, val next: Fetch<T>? = null)
+internal data class Response<out T>(val value: T, val next: Fetch<T>? = null)
 internal data class Checkpoint<T>(val validated: TimeMark, val next: Fetch<T>?)
 
 class RemoteSource<T, R : RemoteKind.Loading> private constructor(

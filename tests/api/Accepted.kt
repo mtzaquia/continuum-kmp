@@ -1,0 +1,52 @@
+package consumer
+
+import com.mtzaquia.continuum.*
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.StateFlow
+
+private data class Post(val id: Int, val title: String)
+private data class Rename(val key: Int, val title: String)
+private data class Screen(val posts: List<Post>, val header: String)
+
+private suspend fun consumer(scope: CoroutineScope) {
+    val local: Bucket<String?, Nothing, RemoteKind.None> = Bucket(LocalSource.memory(initialValue = null))
+    local.load(LoadPolicy.Local)
+    val value: String? = local.value.get()
+    val nullable: Input<String?> = Input(local).optional()
+    val single: Bucket<String?, Nothing, RemoteKind.Snapshot> = Bucket(remote = RemoteSource.snapshot { value })
+    single.load(LoadPolicy.Remote)
+
+    val pages = RemoteSource.initial(
+        first = { Page(IdentifiedList(listOf(Post(7, "a")), Post::id), "cursor") },
+        next = { Page(IdentifiedList(listOf(Post(7, it)), Post::id), null) },
+    )
+    val indexed: Bucket<IdentifiedList<Int, Post>, Nothing, RemoteKind.Paginated> = Bucket(pages)
+    val stream: StateFlow<Update<IdentifiedList<Int, Post>>> = indexed.snapshots
+    val found: Availability<Post> = indexed[7]
+    val position: Post = stream.value.value.get()[0]
+    val editable = Bucket(pages) { op: Rename -> MutationPlan.updateItem(op.key) { it.copy(title = op.title) } }
+    val partitions: Partitioned<String, Bucket<IdentifiedList<Int, Post>, Rename, RemoteKind.Paginated>> =
+        Partitioned { editable }
+    partitions["a"].mutate(Rename(7, "published"))
+    editable.loadNext()
+    val relation = Input(indexed).resolving(scope, Post::id) { it.toString() }
+    Composition(relation, nullable) { pair, title -> pair.root.filter { it.title == title } }.close()
+
+    val nested = RemoteSource.initial(
+        first = { Page(Screen(listOf(position), "first"), 2) },
+        next = { Page(Screen(listOf(found.get()), "next"), null) },
+    )
+    Bucket(nested, PaginatedLocalSource.memory { previous, page ->
+        previous.copy(posts = previous.posts + page.posts)
+    }).loadNext()
+    val list = Bucket(remote = RemoteSource.initial(
+        first = { Page(listOf(1), 2) }, next = { Page(listOf(it), null) },
+    ))
+    val pagination: PaginationState = list.pagination
+    val items: List<Int> = list.value.get()
+    val inlineIndexed = Bucket(remote = RemoteSource.initial(
+        first = { Page(IdentifiedList(listOf(Post(7, "a")), Post::id), "cursor") },
+        next = { Page(IdentifiedList(listOf(Post(7, it)), Post::id), null) },
+    ))
+    val inlinePost: Availability<Post> = inlineIndexed[7]
+}

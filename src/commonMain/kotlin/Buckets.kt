@@ -37,8 +37,10 @@ fun <T, Op> Bucket(
     mutate: (Op) -> MutationPlan<T>,
 ) = Bucket<T, Op, RemoteKind.Paginated>(name, local.local, remote, mutate)
 
-fun <E> Bucket(remote: RemoteSource<List<E>, RemoteKind.Paginated>, name: String = "Bucket") =
-    Bucket(remote, PaginatedLocalSource.list(), name)
+// An indexed list is also a List. Project only this read-only fallback so the
+// exact IdentifiedList overload wins when the caller supplies pages inline.
+fun <E> Bucket(remote: RemoteSource<out List<E>, RemoteKind.Paginated>, name: String = "Bucket") =
+    Bucket<List<E>, Nothing, RemoteKind.Paginated>(name, PaginatedLocalSource.list<E>().local, remote) { it }
 
 fun <E, Op> Bucket(
     remote: RemoteSource<List<E>, RemoteKind.Paginated>,

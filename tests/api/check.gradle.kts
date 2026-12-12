@@ -40,7 +40,7 @@ gradle.projectsEvaluated {
     val api = project.files(library, dependencies)
     val fixtures = project.file("tests/api")
     val output = project.layout.buildDirectory.dir("api-tests")
-    for (name in listOf("Accepted", "Rejected", "Matrix")) {
+    for (name in listOf("Accepted", "Rejected", "Matrix", "Lifetime")) {
         val source = if (name == "Matrix") output.get().file("Matrix.kt").asFile else fixtures.resolve("$name.kt")
         project.tasks.register<JavaExec>("compile$name") {
             dependsOn(library)
@@ -65,7 +65,7 @@ gradle.projectsEvaluated {
                 val errors = Regex("""$name\.kt:(\d+):\d+: error:""").findAll(diagnostics)
                     .map { it.groupValues[1].toInt() }.toSet()
                 val exit = executionResult.get().exitValue
-                check(exit == (if (name == "Accepted") 0 else 1) && errors == expected) {
+                check(exit == (if (expected.isEmpty()) 0 else 1) && errors == expected) {
                     "Unexpected compile results. Missing errors on ${expected - errors}, extra errors on ${errors - expected}\n$diagnostics"
                 }
                 println("$name.kt passed with ${errors.size} expected rejection lines")
@@ -73,4 +73,10 @@ gradle.projectsEvaluated {
         }
     }
     project.tasks.register("checkApi") { dependsOn("compileAccepted", "compileRejected", "compileMatrix") }
+    // Keep GC-sensitive tests separate from the deterministic compiler checks.
+    project.tasks.register<JavaExec>("checkLifetime") {
+        dependsOn("compileLifetime")
+        classpath = project.files(api, output.get().dir("Lifetime"))
+        mainClass.set("consumer.LifetimeKt")
+    }
 }

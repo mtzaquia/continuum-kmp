@@ -66,7 +66,7 @@ internal class Mutations<T>(private val state: BucketState<T>, private val loads
         }
         var committing = false
         try {
-            if (state.local.store != null) {
+            if (state.store != null) {
                 val previous = checkNotNull(lane.rollback)
                 val stored = previous.stored ?: try { state.read() } catch (_: Exception) { null }
                 ensureActive()
@@ -132,7 +132,7 @@ internal class Mutations<T>(private val state: BucketState<T>, private val loads
                 loads.supersede()
                 result
             }
-            val stored = if (state.local.store == null) null else state.read()
+            val stored = if (state.store == null) null else state.read()
             currentCoroutineContext().ensureActive()
             state.gate.withLock {
                 requireOwner(lane)
@@ -185,7 +185,7 @@ internal class Mutations<T>(private val state: BucketState<T>, private val loads
         private suspend fun persist(value: Availability<T>, prior: Availability<T>?) {
             var committed: Availability<T>? = null
             try {
-                committed = if (state.local.store == null) value else state.write(value.write())
+                committed = if (state.store == null) value else state.write(value.write())
             } finally {
                 withContext(NonCancellable) {
                     state.gate.withLock {

@@ -92,16 +92,19 @@ internal class Lane<T>(var rollback: Rollback<T>? = null) {
 /** The gate protects decisions and publication. Only the I/O mutex spans calls to storage. */
 internal class BucketState<T>(
     val name: String,
-    val local: LocalSource<T>,
+    local: LocalSource<T>,
     val remote: RemoteSource<out T, *>?,
 ) {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val gate = Mutex()
-    val publication = Publication(Update(local.initial))
-    val loading = MutableStateFlow(false)
-    val pagination = MutableStateFlow(PaginationState())
+    // Keep storage behavior, not the configuration that owns the original seed.
+    val store = local.store
+    val append = local.append
     var published = Published(Update(local.initial))
         private set
+    val publication = Publication(published.update)
+    val loading = MutableStateFlow(false)
+    val pagination = MutableStateFlow(PaginationState())
     var clock: TimeSource = TimeSource.Monotonic
     var lane = Lane<T>()
     var commit: CompletableDeferred<Unit>? = null
@@ -160,7 +163,7 @@ internal class BucketState<T>(
 
     suspend fun read(): Availability<T> = io.withLock {
         log("load", trace = true) { "local read started" }
-        coroutineScope { runCatching { checkNotNull(local.store).read() } }.getOrThrow().also {
+        coroutineScope { runCatching { checkNotNull(store).read() } }.getOrThrow().also {
             log("load", trace = true) { if (it.isAvailable) "local hit" else "local miss" }
         }
     }
@@ -171,7 +174,7 @@ internal class BucketState<T>(
         // before the scope checks caller cancellation. Rollback must undo that write.
         var committed: Availability<T>? = null
         try {
-            coroutineScope { committed = checkNotNull(local.store).write(change) }
+            coroutineScope { committed = checkNotNull(store).write(change) }
         } catch (cancelled: CancellationException) {
             if (committed == null || currentCoroutineContext().isActive) throw cancelled
         }

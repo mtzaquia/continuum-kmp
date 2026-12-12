@@ -92,9 +92,9 @@ internal class Loading<T>(private val state: BucketState<T>) {
                     fetching.task
                 }
                 policy == LoadPolicy.Local ||
-                    (!established && state.local.store != null) ||
+                    (!established && state.store != null) ||
                     (local != null && remote == null && !stale() && !current.unsaved) -> {
-                    if (state.local.store == null) {
+                    if (state.store == null) {
                         if (!established && remote == null) miss()
                         null
                     } else {
@@ -229,7 +229,7 @@ internal class Loading<T>(private val state: BucketState<T>) {
                 state.gate.withLock {
                     job.ensureActive()
                     if (remote !== current) throw CancellationException("Fetch superseded")
-                    if (state.local.store != null) state.beginCommit()
+                    if (state.store != null) state.beginCommit()
                 }
                 val committed = store(response.value, base)
                 val checkpoint = Checkpoint(base?.checkpoint?.validated ?: state.clock.markNow(), response.next)
@@ -261,8 +261,8 @@ internal class Loading<T>(private val state: BucketState<T>) {
     }
 
     private suspend fun store(incoming: T, base: Published<T>?): T {
-        if (state.local.store == null) {
-            return if (base == null) incoming else checkNotNull(state.local.append)(base.update.value.get(), incoming)
+        if (state.store == null) {
+            return if (base == null) incoming else checkNotNull(state.append)(base.update.value.get(), incoming)
         }
         if (base == null) {
             val change = if (state.remote?.kind == RemoteKind.Paginated) LocalWrite.InitialPage(incoming)

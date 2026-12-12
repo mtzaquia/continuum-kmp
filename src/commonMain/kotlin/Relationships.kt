@@ -29,6 +29,7 @@ private class Relationship<Item, Root : Collection<Item>, ID, Related>(
     private val output = MutableStateFlow(Signal<ResolvedSnapshot<Root, ID, Related>>(Update()))
     private var root: Signal<Root>? = null
     private var entries = mapOf<ID, Lookup<Related>>()
+    private var remaining = 0
     private var pending: CompletableDeferred<Unit>? = null
     private var failure: Throwable? = null
 
@@ -46,7 +47,10 @@ private class Relationship<Item, Root : Collection<Item>, ID, Related>(
     fun input() = Input({ output.value }, output) { session ->
         session.visit(this) {
             scope.ensureActive()
-            val failed = synchronized(lock) { entries.filterValues { it.result?.isFailure == true } }
+            // Only retry lookups whose failure was visible when this load started.
+            val failed = synchronized(lock) {
+                if (failure == null) emptyMap() else entries.filterValues { it.result?.isFailure == true }
+            }
             source.load(session)
             scope.ensureActive()
             observe(failed)
@@ -63,18 +67,23 @@ private class Relationship<Item, Root : Collection<Item>, ID, Related>(
         val tasks = synchronized(lock) {
             val current = source.read()
             val old = root
-            if (old == current && retry.isEmpty()) return
+            if (old == current && retry.isEmpty()) {
+                if (remaining == 0 && pending != null) publish()
+                return
+            }
             root = current
             val reset = old?.revision?.reset != current.revision.reset || !current.update.value.isAvailable
             val keep = !reset && old.revision == current.revision
             val next = linkedMapOf<ID, Lookup<Related>>()
+            val start = mutableListOf<Job>()
             val value = current.update.value
             if (value is Availability.Available) {
                 for (element in value.value) {
                     val key = id(element)
                     if (key !in next) {
                         val cached = entries[key]
-                        next[key] = if (keep && cached != null && retry[key] !== cached) cached else lookup(key)
+                        next[key] = if (keep && cached != null && retry[key] !== cached) cached
+                        else lookup(key).also { start += it.task }
                     }
                 }
             }
@@ -85,9 +94,10 @@ private class Relationship<Item, Root : Collection<Item>, ID, Related>(
                 failure = null
                 output.value = Signal(Update(), Revision(output.value.revision.reset + 1))
             }
-            if (entries.values.any { it.result == null } && pending == null) pending = CompletableDeferred()
+            remaining = entries.values.count { it.result == null }
+            if (remaining > 0 && pending == null) pending = CompletableDeferred()
             publish()
-            entries.values.map { it.task }
+            start
         }
         tasks.forEach { it.start() }
     }
@@ -95,12 +105,12 @@ private class Relationship<Item, Root : Collection<Item>, ID, Related>(
     private fun lookup(key: ID): Lookup<Related> {
         val entry = Lookup<Related>()
         entry.task = scope.launch(start = CoroutineStart.LAZY) {
-            val result = runCatching { coroutineScope { resolve(key) } }
+            val result = runCatching { coroutineScope { runCatching { resolve(key) } }.getOrThrow() }
             ensureActive()
             synchronized(lock) {
                 if (entries[key] === entry) {
                     entry.result = result
-                    publish()
+                    if (--remaining == 0) publish()
                 }
             }
         }
@@ -114,7 +124,7 @@ private class Relationship<Item, Root : Collection<Item>, ID, Related>(
         val old = output.value
         var value = old.update.value
         var revision = old.revision
-        if (entries.values.none { it.result == null }) {
+        if (remaining == 0) {
             failure = entries.values.firstNotNullOfOrNull { it.result?.exceptionOrNull() }
             if (failure == null) {
                 value = current.update.value.map { elements ->
@@ -127,7 +137,7 @@ private class Relationship<Item, Root : Collection<Item>, ID, Related>(
             output.value = Signal(Update(value, failure), revision, current.errors + listOfNotNull(failure))
             done?.complete(Unit)
         } else {
-            output.value = old.copy(errors = current.errors + listOfNotNull(failure))
+            output.value = Signal(old.update, revision, current.errors + listOfNotNull(failure))
         }
     }
 }

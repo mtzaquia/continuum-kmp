@@ -1,0 +1,246 @@
+package com.mtzaquia.continuum
+
+import com.mtzaquia.continuum.Availability.*
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.*
+import kotlin.test.*
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TestTimeSource
+
+class LoadParityTest {
+    @Test fun cachedValidationIsOneLoadingIntervalIncludingPublication() = scenario {
+        for (miss in listOf(false, true)) {
+            val reply = CompletableDeferred<Int>()
+            val fetching = CompletableDeferred<Unit>()
+            val bucket = Bucket(
+                remote = RemoteSource.snapshot(Duration.ZERO) { fetching.complete(Unit); reply.await() },
+                local = LocalSource.read({ if (miss) Unavailable else Available(1) }) { it },
+            )
+            val progress = mutableListOf<Pair<Boolean, Availability<Int>>>()
+            val watcher = launch(Dispatchers.Unconfined) { bucket.loading.collect { progress += it to bucket.value } }
+            val loading = async { bucket.load() }
+            fetching.await()
+            assertEquals(if (miss) Unavailable else Available(1), bucket.value)
+            bucket.load(LoadPolicy.Local)
+            assertFalse(loading.isCompleted)
+            reply.complete(2)
+            loading.await()
+            watcher.cancelAndJoin()
+            assertEquals(listOf(false, true, false), progress.map { it.first })
+            assertEquals(Available(2), progress.last().second)
+        }
+    }
+
+    @Test fun failedValidationKeepsHitAndRetriesRemoteWithoutAnotherRead() = scenario {
+        var requests = 0
+        var reads = 0
+        val bucket = Bucket(
+            remote = RemoteSource.snapshot(Duration.ZERO) { check(++requests != 1); requests },
+            local = LocalSource.read({ reads++; Available(0) }) { it },
+        )
+        assertFails { bucket.load() }
+        assertEquals(0, bucket.value.get())
+        assertNotNull(bucket.error)
+        bucket.load()
+        assertNull(bucket.error)
+        bucket.load()
+        assertEquals(3, bucket.value.get())
+        assertEquals(1, reads)
+    }
+
+    @Test fun failedLocalReadPreservesFreshValueAndRetryClearsOnlyLocalError() = scenario {
+        var disk: Int? = 1
+        val bucket = Bucket(LocalSource.read({ Available(checkNotNull(disk)) }) { it })
+        bucket.load()
+        disk = null
+        val error = assertFails { bucket.load(LoadPolicy.Local) }
+        disk = 2
+        bucket.load()
+        assertEquals(Update(Available(1), error), bucket.latest)
+        bucket.load(LoadPolicy.Local)
+        assertEquals(Update(Available(2)), bucket.latest)
+    }
+
+    @Test fun validationClockStartsAfterCommitAndFailedRefreshDoesNotRenewIt() = scenario {
+        val time = TestTimeSource()
+        val writing = CompletableDeferred<Unit>()
+        val finish = CompletableDeferred<Unit>()
+        var calls = 0
+        val bucket = Bucket(
+            remote = RemoteSource.snapshot(10.seconds) { check(++calls != 2); calls },
+            local = LocalSource.read({ Unavailable }) { writing.complete(Unit); finish.await(); it },
+        )
+        bucket.clock = time
+        val first = async { bucket.load() }
+        writing.await()
+        time += 20.seconds
+        finish.complete(Unit)
+        first.await()
+        time += 9.seconds
+        assertFails { bucket.load(LoadPolicy.Remote) }
+        bucket.load()
+        assertEquals(2, calls)
+        assertNotNull(bucket.error)
+        time += 1.seconds
+        bucket.load()
+        assertEquals(Update(Available(3)), bucket.latest)
+    }
+
+    @Test fun localHitPreservesCursorAndMissClearsValidation() = scenario {
+        var disk: Availability<Int> = Unavailable
+        var calls = 0
+        val bucket = Bucket(
+            remote = RemoteSource.initial(10.seconds, { Page(++calls, 7) }) { Page(it, null) },
+            local = PaginatedLocalSource.read({ disk }) { disk = it.payload; disk },
+        )
+        bucket.clock = TestTimeSource()
+        bucket.load()
+        disk = Available(42)
+        bucket.load(LoadPolicy.Local)
+        bucket.load()
+        assertTrue(bucket.pagination.hasNextPage)
+        assertEquals(42, bucket.value.get())
+        disk = Unavailable
+        bucket.load(LoadPolicy.Local)
+        assertFalse(bucket.pagination.hasNextPage)
+        disk = Available(43)
+        bucket.load(LoadPolicy.Local)
+        assertFailsWith<InitialPageNotLoaded> { bucket.loadNext() }
+        bucket.load()
+        assertEquals(2, bucket.value.get())
+    }
+
+    @Test fun seededOrFailedLoadsNeverCreateACursor() = scenario {
+        for (seed in listOf(Unavailable, Available(emptyList<Int>()))) {
+            for (fail in listOf(false, true)) {
+                val bucket = Bucket(
+                    remote = RemoteSource.initial(
+                        first = { check(!fail); Page(listOf(1), 2) },
+                        next = { Page(listOf(it), null) },
+                    ),
+                    local = PaginatedLocalSource.list(seed),
+                )
+                if (fail) assertFails { bucket.load(LoadPolicy.Remote) }
+                val before = bucket.latest
+                assertFailsWith<InitialPageNotLoaded> { bucket.loadNext() }
+                assertEquals(seed, bucket.value)
+                assertEquals(before, bucket.latest)
+                assertEquals(fail, bucket.error != null)
+            }
+        }
+    }
+
+    @Test fun pageProtectsBaseFromEarlierReadAndLaterReadSurvivingFailure() = scenario {
+        for (readFirst in listOf(false, true)) {
+            val reading = CompletableDeferred<Unit>()
+            val paging = CompletableDeferred<Unit>()
+            val releaseRead = CompletableDeferred<Unit>()
+            val releasePage = CompletableDeferred<Unit>()
+            var disk = listOf(1)
+            val bucket = Bucket(
+                remote = RemoteSource.initial(first = { Page(listOf(1), 2) }) {
+                    paging.complete(Unit)
+                    releasePage.await()
+                    check(readFirst)
+                    Page(listOf(it), null)
+                },
+                local = PaginatedLocalSource.read({
+                    reading.complete(Unit)
+                    releaseRead.await()
+                    Available(listOf(9))
+                }) { change ->
+                    disk = if (change is LocalWrite.NextPage) disk + change.value else change.payload.get()
+                    Available(disk)
+                },
+            )
+            bucket.load(LoadPolicy.Remote)
+            val read = async(start = CoroutineStart.LAZY) { bucket.load(LoadPolicy.Local) }
+            if (readFirst) { read.start(); reading.await() }
+            val page = async { runCatching { bucket.loadNext() } }
+            paging.await()
+            if (!readFirst) { read.start(); reading.await() }
+            assertTrue(bucket.isLoading && bucket.pagination.isLoadingNextPage)
+            if (!readFirst) {
+                releasePage.complete(Unit)
+                assertTrue(page.await().isFailure)
+            }
+            releaseRead.complete(Unit)
+            read.await()
+            assertEquals(listOf(1), bucket.value.get())
+            assertFalse(bucket.isLoading)
+            if (readFirst) {
+                releasePage.complete(Unit)
+                page.await().getOrThrow()
+                assertEquals(listOf(1, 2), bucket.value.get())
+            } else {
+                assertNotNull(bucket.error)
+                assertTrue(bucket.pagination.hasNextPage)
+            }
+        }
+    }
+
+    @Test fun pageWaitsForInitialSnapshotAndSurvivesAllWaitersCancelling() = scenario {
+        val starting = CompletableDeferred<Unit>()
+        val initial = CompletableDeferred<Unit>()
+        val paging = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        var pages = 0
+        val bucket = Bucket(remote = RemoteSource.initial(
+            first = { starting.complete(Unit); initial.await(); Page(listOf(1), 2) },
+            next = { pages++; paging.complete(Unit); release.await(); Page(listOf(it), null) },
+        ))
+        val first = async { bucket.load() }
+        starting.await()
+        val readers = List(3) { launch(start = CoroutineStart.UNDISPATCHED) { bucket.loadNext() } }
+        initial.complete(Unit)
+        first.await()
+        paging.await()
+        readers.forEach { it.cancel() }
+        release.complete(Unit)
+        readers.joinAll()
+        assertEquals(1, pages)
+        assertEquals(listOf(1, 2), bucket.value.get())
+        assertFalse(bucket.pagination.hasNextPage)
+    }
+
+    @Test fun resetFencesSharedLocalAndRemoteSourcesTogether() = scenario {
+        val local = CompletableDeferred<Unit>()
+        val network = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val bucket = Bucket(
+            remote = RemoteSource.snapshot { network.complete(Unit); withContext(NonCancellable) { release.await() }; 5 },
+            local = LocalSource.read({ if (local.complete(Unit)) awaitCancellation(); Available(1) }) { it },
+        )
+        val read = async { bucket.load(LoadPolicy.Local) }
+        local.await()
+        val refresh = async { bucket.load(LoadPolicy.Remote) }
+        network.await()
+        val joined = async(start = CoroutineStart.UNDISPATCHED) { bucket.load() }
+        try { bucket.reset() } finally { release.complete(Unit) }
+        for (task in listOf(read, refresh, joined)) assertFailsWith<CancellationException> { task.await() }
+        assertFalse(bucket.isLoading)
+        assertTrue(bucket.latest.idle)
+    }
+
+    @Test fun partitionedStoresAndClocksAreIndependentEvenWithSharedSources() = scenario {
+        val time = TestTimeSource()
+        var calls = 0
+        val source = RemoteSource.initial(10.seconds, { Page(listOf(++calls), 7) }) { Page(listOf(it), null) }
+        val partitions = Partitioned { _: String -> Bucket(source).apply { clock = time } }
+        val a = partitions["a"]
+        val b = partitions["b"]
+        a.load()
+        time += 5.seconds
+        b.load()
+        a.loadNext()
+        assertEquals(listOf(1, 7), a.value.get())
+        assertFalse(a.pagination.hasNextPage)
+        assertTrue(b.pagination.hasNextPage)
+        time += 5.seconds
+        b.load()
+        a.load()
+        assertEquals(listOf(2), b.value.get())
+        assertEquals(listOf(3), a.value.get())
+    }
+}

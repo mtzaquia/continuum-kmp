@@ -111,28 +111,34 @@ internal class Loading<T>(private val state: BucketState<T>) {
             withContext(NonCancellable) {
                 state.gate.withLock {
                     if (local !== read) throw CancellationException("Read superseded")
-                    local = null
-                    progress()
-                    job.ensureActive()
-                    if (read.mayPublish && state.commit == null && remote?.page != true) {
-                        val old = state.published
-                        val value = result.getOrElse {
-                            state.publish(old.copy(update = old.update.copy(error = it), localError = true))
-                            state.log("local load failed")
-                            return@withLock
-                        }
-                        val refresh = read.automatic && state.remote != null && (!value.isAvailable || stale())
-                        if (value.isAvailable) {
-                            val error = if (old.localError) null else old.update.error
-                            state.publish(old.copy(update = Update(value, error), localError = false))
-                        } else if (!refresh) miss()
-                        if (refresh && read.refresh == null) read.refresh = refresh()
+                    try {
+                        job.ensureActive()
+                        if (read.mayPublish && state.commit == null && remote?.page != true) publishRead(read, result)
+                    } finally {
+                        // Keep loading true across the handoff to automatic validation.
+                        local = null
+                        progress()
                     }
                 }
             }
             result.map { Unit }
         }
         return read
+    }
+
+    private fun publishRead(read: Read, result: Result<Availability<T>>) {
+        val old = state.published
+        val value = result.getOrElse {
+            state.publish(old.copy(update = old.update.copy(error = it), localError = true))
+            state.log("local load failed")
+            return
+        }
+        val validate = read.automatic && state.remote != null && (!value.isAvailable || stale())
+        if (value.isAvailable) {
+            val error = if (old.localError) null else old.update.error
+            state.publish(old.copy(update = Update(value, error), localError = false))
+        } else if (!validate) miss()
+        if (validate && read.refresh == null) read.refresh = refresh()
     }
 
     private fun refresh(): Load {
@@ -182,7 +188,7 @@ internal class Loading<T>(private val state: BucketState<T>) {
             val job = currentCoroutineContext().job
             val result = runCatching {
                 state.log("fetch started", trace = true)
-                val response = fetch()
+                val response = coroutineScope { runCatching { fetch() } }.getOrThrow()
                 state.gate.withLock {
                     job.ensureActive()
                     if (remote !== current) throw CancellationException("Fetch superseded")
@@ -195,19 +201,22 @@ internal class Loading<T>(private val state: BucketState<T>) {
             withContext(NonCancellable) {
                 state.gate.withLock {
                     if (remote !== current) throw CancellationException("Fetch superseded")
-                    remote = null
-                    progress()
-                    state.finishCommit()
-                    job.ensureActive()
-                    result.fold(onSuccess = {
-                        local?.mayPublish = false
-                        state.publish(it, refresh = base == null)
-                        state.log("fetch completed")
-                    }, onFailure = {
-                        val old = state.published
-                        state.publish(old.copy(update = old.update.copy(error = it), localError = false))
-                        state.log("fetch failed")
-                    })
+                    try {
+                        job.ensureActive()
+                        result.fold(onSuccess = {
+                            local?.mayPublish = false
+                            state.publish(it, refresh = base == null)
+                            state.log("fetch completed")
+                        }, onFailure = {
+                            val old = state.published
+                            state.publish(old.copy(update = old.update.copy(error = it), localError = false))
+                            state.log("fetch failed")
+                        })
+                    } finally {
+                        remote = null
+                        progress()
+                        state.finishCommit()
+                    }
                 }
             }
             result.map { Unit }

@@ -135,7 +135,7 @@ internal class BucketState<T>(
 
     suspend fun read(): Availability<T> = io.withLock {
         log("storage read", trace = true)
-        coroutineScope { checkNotNull(local.store).read() }
+        coroutineScope { runCatching { checkNotNull(local.store).read() } }.getOrThrow()
     }
 
     suspend fun write(change: LocalWrite<T>): Availability<T> = io.withLock {

@@ -1,0 +1,50 @@
+package com.mtzaquia.continuum
+
+import kotlin.time.Duration
+import kotlin.time.TimeMark
+
+sealed interface RemoteKind {
+    sealed interface Loading : RemoteKind
+    data object None : RemoteKind
+    data object Snapshot : Loading
+    data object Paginated : Loading
+}
+
+sealed interface LoadPolicy {
+    sealed interface LocalOnly : LoadPolicy
+    data object Automatic : LocalOnly
+    data object Local : LocalOnly
+    data object Remote : LoadPolicy
+}
+
+data class PaginationState(val isLoadingNextPage: Boolean = false, val hasNextPage: Boolean = false)
+data class Page<T, C : Any>(val value: T, val next: C?)
+
+internal typealias Fetch<T> = suspend () -> Response<T>
+internal data class Response<T>(val value: T, val next: Fetch<T>? = null)
+internal data class Checkpoint<T>(val validated: TimeMark, val next: Fetch<T>?)
+
+class RemoteSource<T, R : RemoteKind.Loading> private constructor(
+    internal val kind: R,
+    internal val staleAfter: Duration?,
+    internal val fetch: Fetch<T>,
+) {
+    init { require(staleAfter == null || !staleAfter.isNegative()) { "Negative staleAfter" } }
+
+    companion object {
+        fun <T> snapshot(staleAfter: Duration? = null, load: suspend () -> T) =
+            RemoteSource(RemoteKind.Snapshot, staleAfter) { Response(load()) }
+
+        fun <T, C : Any> initial(
+            staleAfter: Duration? = null,
+            first: suspend () -> Page<T, C>,
+            next: suspend (C) -> Page<T, C>,
+        ): RemoteSource<T, RemoteKind.Paginated> {
+            fun response(page: Page<T, C>): Response<T> {
+                val cursor = page.next
+                return Response(page.value, if (cursor == null) null else suspend { response(next(cursor)) })
+            }
+            return RemoteSource(RemoteKind.Paginated, staleAfter) { response(first()) }
+        }
+    }
+}

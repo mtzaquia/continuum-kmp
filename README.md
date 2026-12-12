@@ -1,76 +1,178 @@
-# Continuum KMP
+# Continuum for Kotlin
 
-One Kotlin library for Android and iOS. [BucketSnapshot](src/commonMain/kotlin/BucketSnapshot.kt) pairs a value with the latest load error. A new or reset bucket has an `Unavailable` value and a null error. A successful read publishes `Available(value)` and clears the error, even when the value itself is null. A failed read updates the error and preserves the value.
+Continuum shares a current snapshot between readers. A bucket can read local storage, refresh from a service, page through results and apply typed edits. Observers stay subscribed across load failures and resets.
 
-[LoadState](src/commonMain/kotlin/LoadState.kt) tracks loading progress separately. The current snapshot can remain available while a refresh runs. [Bucket](src/commonMain/kotlin/Bucket.kt) exposes a read-only `snapshots` StateFlow. Read `snapshots.value` for the latest snapshot or collect the flow to observe updates.
+This is a Kotlin port of [Continuum 3.0.0-beta.3](https://github.com/mtzaquia/continuum/tree/v3.0.0-beta.3). The implementation and tests live in `commonMain` and `commonTest`. Gradle targets Android and Kotlin/Native for ARM64 iOS devices and simulators. Swift export and Swift packages are outside this project's current scope.
 
-## How the code travels
+## Start with a bucket
 
-Edit Kotlin in `src/commonMain/kotlin`. The [build script](build.gradle.kts) compiles that source for Android, ARM64 iOS devices and Apple Silicon iOS simulators. Android gets JVM bytecode in an Android library archive (AAR). On iOS, Kotlin/Native compiles the implementation and Swift export generates the Swift declarations and a local Swift package. The export also copies hand-written Swift from `src/iosMain/swift` into the package’s `Continuum` target. Edit those sources and rerun the export to update the package.
-
-## Try it on iOS
-
-From this directory on a Mac with Xcode and JDK 21, run the export command.
-
-```sh
-./gradlew exportDebugSwiftPackage
-```
-
-In Xcode, choose **File → Add Package Dependencies → Add Local**, select `SwiftPackage/Debug`, and add the **ContinuumLibrary** product to an iOS 18+ target. The module you import is **Continuum**.
-
-```swift
-import Continuum
-
-func observe<Value>(_ bucket: Bucket<Value>) async throws {
-    for try await snapshot in bucket.snapshots.values() {
-        print(snapshot.value)
-    }
-}
-```
-
-Cancelling the observing task can throw `CancellationError` from the loop. A failed load arrives in `snapshot.error` and observation continues. Rerun the same Gradle command after editing Kotlin or Swift. For release builds, run `./gradlew exportReleaseSwiftPackage` and select `SwiftPackage/Release` in Xcode. The selected package directory determines which Kotlin binary Xcode uses.
-
-Use an indexed bucket when each item has a stable ID. A snapshot keeps its own ordered collection even after the bucket receives another value. Repeated IDs keep their first position and take their last value.
-
-```swift
-struct Message {
-    let id: String
-    let isRead: Bool
-}
-
-let inbox = IndexedBucket(id: \Message.id)
-for try await snapshot in inbox.snapshots.values() {
-    guard case let .available(messages) = snapshot.value else { continue }
-    let unread = messages.filter { !$0.isRead }  // [Message]
-    let selected = messages[id: "a"]             // Message?
-}
-```
-
-## Try it on Android
-
-Use JDK 21 and point `ANDROID_HOME` at an Android SDK containing platform 37.0 and Build Tools 36.0.0. The library supports API 23 and newer.
-
-```sh
-./gradlew assembleAndroidMain
-```
-
-For a quick local check, copy `build/outputs/aar/continuum.aar` into an Android app module’s `libs/` directory and add `implementation(files("libs/continuum.aar"))` and `implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0")` to its dependencies. A local AAR needs its dependencies declared separately. A Kotlin app can then use the shared type directly.
+The examples use `com.mtzaquia.continuum.*`. Call suspending operations from a coroutine.
 
 ```kotlin
-import com.mtzaquia.continuum.LoadState
+val nickname = Bucket(LocalSource.memory<String?>(initialValue = null))
+check(nickname.isLoaded)
+check(nickname.value.get() == null)
 
-val state = LoadState(isLoading = true, isLoaded = true)
+nickname.reset()
+check(nickname.value == Availability.Unavailable)
 ```
 
-## Run the shared tests
+[Availability](src/commonMain/kotlin/Update.kt) distinguishes a successful nullable result from a missing snapshot. Calling `get()` on an unavailable value throws `UnavailableException`. A seed becomes the first value. Reset clears it permanently for that bucket.
+
+Read `bucket.latest` to capture the value and load error together. A failed refresh throws to its caller and keeps the previous value available with the error. A retry can replace either. To observe them together, collect `snapshots` in a separate coroutine.
+
+```kotlin
+val messages = Bucket(remote = RemoteSource.snapshot { listOf("hello") })
+val observer = scope.launch {
+    messages.snapshots.collect { update ->
+        when (val value = update.value) {
+            Availability.Unavailable -> println("No messages loaded")
+            is Availability.Available -> println(value.value.size)
+        }
+        update.error?.let { println("Could not load messages") }
+    }
+}
+messages.load()
+// When the screen leaves
+observer.cancel()
+```
+
+- `snapshots` is a read-only `StateFlow<Update<T>>`. Each collector starts with the latest state, including idle. Equal updates are skipped and slow collectors can skip intermediate values.
+- `updates` mirrors beta.3 iteration. It skips initial idle and preserves a reset boundary before a replacement even if state changes coalesce.
+- `isLoading` and `loading` expose full snapshot progress separately. Paginated buckets also expose `pagination` and `paginationStates`.
+
+## Choose capabilities
+
+[Factory functions](src/commonMain/kotlin/Buckets.kt) infer `Bucket<Snapshot, Operation, Remote>`. Without a mutation handler, the operation type is `Nothing`, so callers cannot submit an edit. The remote type controls which extension functions the compiler allows.
+
+| Source | Inferred remote kind | Available operations |
+| --- | --- | --- |
+| Local only | `RemoteKind.None` | `load()`, automatic and local policies, `reset()` |
+| `RemoteSource.snapshot` | `RemoteKind.Snapshot` | Also `load(LoadPolicy.Remote)` |
+| `RemoteSource.initial` | `RemoteKind.Paginated` | Also `loadNext()` and pagination state |
+
+A [Partitioned](src/commonMain/kotlin/Partitioned.kt) factory creates one stable instance per key. Each bucket loads and resets independently. Keys remain retained for the container's lifetime.
+
+```kotlin
+val profiles = Partitioned { account: String ->
+    Bucket(remote = RemoteSource.snapshot { fetchProfile(account) })
+}
+profiles["work"].load()
+profiles["personal"].reset()
+```
+
+## Loading and persistence
+
+Every bucket owns one writable local source. The default uses the published value as its in-memory store. Pass a flow to `LocalSource.memory(invalidations = events)` to reset on each event. For persistent storage, return the actual committed value on write. Writes must be atomic, including on failure.
+
+```kotlin
+val local = LocalSource.read(
+    read = { database.readProfile() },       // Availability<Profile>
+    write = { database.commitProfile(it) },  // Availability<Profile>
+)
+val profile = Bucket(
+    local = local,
+    remote = RemoteSource.snapshot(staleAfter = 5.minutes) { api.profile() },
+)
+profile.load()
+```
+
+Import `kotlin.time.Duration.Companion.minutes` for the duration above.
+
+- Automatic loading reuses a fresh publication. An empty bucket checks storage first, then fetches on a miss or when validation is due. A stale published snapshot refreshes directly from remote. An interval of zero validates every automatic load. Omitting it disables time-based validation.
+- `LoadPolicy.Local` explicitly rereads the store. A hit can publish during a remote refresh and preserves a remote error. A miss clears the publication. A late read cannot overwrite a commit or page.
+- `LoadPolicy.Remote` skips the local read. Remote loads publish the value returned by the store. A write returning an unexpected availability throws `InconsistentStoredAvailability`.
+
+[Loading](src/commonMain/kotlin/Loading.kt) coalesces overlapping reads of the same kind. A cancelled caller waits for shared work to settle and then reports cancellation. A forced refresh can supersede an in-flight page. Reserved writes finish before competing edits, resets or forced refreshes proceed. Avoid awaiting a queued operation on the same bucket from a source or mutation callback.
+
+## Pagination and indexed snapshots
+
+Use a regular `List` to retain duplicates or an [IdentifiedList](src/commonMain/kotlin/IdentifiedList.kt) for stable IDs. Declare the remote separately so Kotlin infers the indexed collection before choosing a bucket overload.
+
+```kotlin
+data class Post(val id: Int, val title: String)
+
+val pages = RemoteSource.initial(
+    first = { Page(IdentifiedList(listOf(Post(7, "Draft")), Post::id), 2) },
+    next = { Page(IdentifiedList(listOf(Post(7, "Published")), Post::id), null) },
+)
+val posts = Bucket(remote = pages)
+posts.load()
+posts.loadNext()
+check(posts[7].get().title == "Published")       // ID
+check(posts.value.get()[0].title == "Published") // Position
+```
+
+Repeated IDs retain their first position and take their latest value. Use `items.lookup(id)` or `bucket[id]` for availability-aware lookup, including nullable items. `items.byId(id)` is a nullable convenience.
+
+The first remote page establishes freshness. Later pages advance the cursor without renewing that interval. Before the first page, `loadNext()` throws `InitialPageNotLoaded`. After exhaustion it returns immediately. A failed page keeps its cursor for retry.
+
+For a nested list, specify the merge explicitly. This keeps sibling fields from the first page.
+
+```kotlin
+data class Feed(val title: String, val posts: List<Post>)
+val storage = PaginatedLocalSource.memory<Feed> { current, page ->
+    current.copy(posts = current.posts + page.posts)
+}
+```
+
+Use `PaginatedLocalSource.read` for a custom page store. Its write callback handles `LocalWrite.InitialPage`, `NextPage`, `Replace` and `Clear`, returning the entire committed snapshot.
+
+## Typed mutations
+
+```kotlin
+data class Rename(val id: Int, val title: String)
+
+val editable = Bucket(remote = pages) { op: Rename ->
+    MutationPlan.updateItem(op.id, { it.copy(title = op.title) }) {
+        RemoteOutcome.Updated(api.rename(op.id, op.title))
+    }
+}
+editable.load()
+val result = editable.mutate(Rename(7, "New title"))
+```
+
+[Mutation plans](src/commonMain/kotlin/MutationPlan.kt) support `noChange`, optimistic `update` and `updateItem`, plus endpoint-first `remote` and `remoteItem`. A whole-snapshot edit returns `Availability`, so it can clear the snapshot. An endpoint can acknowledge an optimistic edit or supply its replacement. Remote-first edits use `MutationApplication.NoChange` or `MutationApplication.Update`.
+
+Edits run in submission order. A failure before confirmation throws and rolls back the prior publication and any successful optimistic write. Mutation failures never replace a load error. A confirmed edit stays visible if persistence fails. The caller receives `MutationResult.CompletedWithPersistenceFailure`. Paging retries that write before merging another page. Reset supersedes older work, and a failed reset restores the committed value, error, freshness and cursor.
+
+## Derived values and relationships
+
+[Composition](src/commonMain/kotlin/Composition.kt) observes buckets, other compositions, `StateFlow` values and external `UpdateSource` implementations. Use a lifecycle-owned coroutine scope for lookups and collectors.
+
+```kotlin
+val suffix = MutableStateFlow("posts")
+val summary = Composition(Input(posts), Input(suffix)) { items, label ->
+    "${items.size} $label"
+}
+summary.load(CompositionLoadPolicy.RemoteWhenAvailable)
+println(summary.latest)
+summary.close()
+```
+
+Required inputs must be available before the transform runs. Use `optional()` to supply null when absent, `Input(source, loads = false)` for observation only and `Input.zip` for additional typed inputs. A load visits each shared source once per graph. Source and transform errors are grouped in `CompositionError` or mapped with `mapFailures`. External sources should publish their errors through `snapshots`.
+
+```kotlin
+val resolved = Input(posts).resolving(scope, Post::id) { id -> api.comments(id) }
+val rows = Composition(resolved) { pair ->
+    pair.root.map { post -> post.title to pair.related[post.id] }
+}
+rows.load()
+```
+
+[Relationships](src/commonMain/kotlin/Relationships.kt) share a lookup per distinct ID. A pending replacement keeps the last complete pair. Loading again retries failed lookups. A full remote refresh invalidates the cache, even when the root compares equal.
+
+Close compositions when observation ends. Close a bucket to stop its background loads and invalidation collector. Reset keeps subscriptions alive. Cancel the supplied relationship scope when its owner ends. Treat snapshots as immutable and make callbacks safe for concurrent callers. Shared fetches run on `Dispatchers.Default`.
+
+## Build and verify
+
+Use the Gradle wrapper with JDK 21 or later and Android SDK 37. The iOS tasks require Xcode and an ARM64 Mac.
 
 ```sh
-./gradlew testAndroidHostTest     # JVM on the development machine
-./gradlew iosSimulatorArm64Test   # iOS simulator on an Apple Silicon Mac
+./gradlew testAndroidHostTest assembleAndroidMain
+./gradlew iosSimulatorArm64Test compileKotlinIosArm64
 ```
 
-Both commands compile [the same tests](src/commonTest/kotlin) for their respective platforms. The Gradle wrapper pins the build tool, so a separate Gradle installation is unnecessary. To run the Swift cancellation test, export the Debug package, open [the Swift interop test package](tests/SwiftInterop/Package.swift) in Xcode and run its tests on an iOS simulator.
+The Android library is written to `build/outputs/aar/continuum.aar`. For the Kotlin contracts and runnable examples, see the [shared tests](src/commonTest/kotlin).
 
-## Why these versions?
-
-Kotlin 2.5.0 ships [Swift export in Beta](https://kotlinlang.org/docs/native-swift-export.html). Gradle 9.8.1 and Android Gradle Plugin 9.4.1 are within [Kotlin's fully supported range](https://kotlinlang.org/docs/gradle-configure-project.html#apply-the-plugin). The project uses Google's [Android KMP library plugin](https://developer.android.com/kotlin/multiplatform/plugin) and JetBrains' [Swift package integration](https://kotlinlang.org/docs/native-swift-export-setup.html#swift-package-generation). Swift export requires iOS 18, one version above the existing Swift Continuum package's iOS 17 minimum.
+Diagnostics default to off. Set `Continuum.debug` to `Continuum.DebugLogLevel.Normal` or `Trace` in development. Events use standard output and include the configured name and an instance number. Use static names without private data. Enable logging only in debug builds of your application.

@@ -1,5 +1,3 @@
-import org.jetbrains.kotlin.gradle.swiftexport.ExperimentalSwiftExportDsl
-
 plugins {
     kotlin("multiplatform") version "2.5.0"
     //noinspection AndroidGradlePluginVersion
@@ -7,8 +5,6 @@ plugins {
 }
 
 kotlin {
-    val coroutines = "org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0"
-
     android {
         namespace = "com.mtzaquia.continuum"
         compileSdk = 37
@@ -19,30 +15,12 @@ kotlin {
     iosArm64()
     iosSimulatorArm64()
 
-    export {
-        @OptIn(ExperimentalSwiftExportDsl::class)
-        swift {
-            moduleName = "Continuum"
-            rootPackage = "com.mtzaquia.continuum"
-            swiftPackageIntegration {}
-        }
-    }
-
     sourceSets.commonMain.dependencies {
-        implementation(coroutines)
-    }
-
-    sourceSets.androidMain.dependencies {
-        api(coroutines)
+        api("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0")
+        implementation("org.jetbrains.kotlinx:atomicfu:0.33.0")
     }
 
     sourceSets.commonTest.dependencies {
         implementation(kotlin("test"))
-    }
-}
-
-tasks.withType<Sync>().configureEach {
-    if (name == "exportDebugSwiftPackage" || name == "exportReleaseSwiftPackage") {
-        from("src/iosMain/swift") { into("Sources/Continuum") }
     }
 }

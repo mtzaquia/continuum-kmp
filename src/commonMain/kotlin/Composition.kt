@@ -1,0 +1,161 @@
+package com.mtzaquia.continuum
+
+import kotlinx.atomicfu.locks.SynchronizedObject
+import kotlinx.atomicfu.locks.synchronized
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+class CompositionError(errors: List<Throwable>) : Exception(errors.firstOrNull()?.message, errors.firstOrNull()) {
+    val errors: List<Throwable> = errors.flatMap { if (it is CompositionError) it.errors else listOf(it) }
+}
+
+/** One load of the graph visits each identity once, including sources shared by nested branches. */
+internal class LoadSession(val policy: CompositionLoadPolicy) {
+    private val gate = Mutex()
+    private val visits = mutableListOf<Pair<Any, CompletableDeferred<Unit>>>()
+
+    suspend fun visit(source: Any, operation: suspend () -> Unit) {
+        val done = CompletableDeferred<Unit>()
+        val pending = gate.withLock {
+            visits.firstOrNull { it.first === source }?.second.also {
+                if (it == null) visits += source to done
+            }
+        }
+        if (pending != null) return pending.await()
+        try {
+            operation()
+        } finally {
+            done.complete(Unit)
+        }
+    }
+}
+
+class Input<T> internal constructor(
+    internal val read: () -> Signal<T>,
+    internal val changes: Flow<*>,
+    internal val load: suspend (LoadSession) -> Unit,
+) {
+    constructor(state: StateFlow<T>) : this({ Signal(Update(Availability.Available(state.value))) }, state, {})
+
+    fun optional(): Input<T?> = Input({
+        val state = read()
+        val value = (state.update.value as? Availability.Available)?.value
+        Signal(Update(Availability.Available(value), state.update.error), errors = state.errors)
+    }, changes, load)
+
+    fun <U> zip(other: Input<U>): Input<Pair<T, U>> = Input({
+        val a = read()
+        val b = other.read()
+        val first = a.update.value
+        val second = b.update.value
+        val pair = if (first is Availability.Available && second is Availability.Available)
+            Availability.Available(first.value to second.value) else Availability.Unavailable
+        val revision = Revision(a.revision.reset + b.revision.reset, a.revision.refresh + b.revision.refresh)
+        Signal(Update(pair), revision, a.errors + b.errors)
+    }, merge(changes, other.changes)) { session ->
+        coroutineScope {
+            launch { load(session) }
+            other.load(session)
+        }
+    }
+}
+
+fun <T> Input(source: UpdateSource<T>, loads: Boolean = true): Input<T> {
+    val signal = when (source) {
+        is Bucket<T, *, *> -> source.signal
+        is Composition<T> -> source.signal
+        else -> null
+    }
+    return Input({ signal?.value ?: Signal(source.latest) }, signal ?: source.snapshots) { session ->
+        if (loads) session.visit(source) {
+            if (source is Composition<T>) source.load(session) else source.loadForComposition(session.policy)
+        }
+    }
+}
+
+/** Observes the declared inputs immediately. Close when the derived value is no longer needed. */
+class Composition<T> private constructor(
+    private val input: Input<*>,
+    private val evaluate: () -> Signal<T>,
+) : UpdateSource<T>, AutoCloseable {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val lock = SynchronizedObject()
+    private val output = Publication<T>(Update())
+    private var revision = Revision()
+    private val loads = MutableStateFlow(0)
+    val isLoading get() = loads.value > 0
+    override val snapshots = output.snapshots
+    val updates = output.updates
+    internal val signal = output.signal.asStateFlow()
+
+    init {
+        recompute()
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            input.changes.collect { recompute() }
+        }
+    }
+
+    private fun recompute() = synchronized(lock) {
+        val next = evaluate()
+        val reset = next.revision.reset != revision.reset || (!latest.idle && next.update.idle)
+        output.publish(next.update, reset, next.revision.refresh != revision.refresh, next.errors)
+        revision = next.revision
+    }
+
+    suspend fun load(policy: CompositionLoadPolicy = CompositionLoadPolicy.Automatic) = load(LoadSession(policy))
+
+    internal suspend fun load(session: LoadSession) {
+        currentCoroutineContext().ensureActive()
+        loads.update { it + 1 }
+        try {
+            input.load(session)
+            recompute()
+        } finally {
+            loads.update { it - 1 }
+        }
+    }
+
+    override suspend fun loadForComposition(policy: CompositionLoadPolicy) = load(policy)
+    override fun close() = scope.cancel()
+
+    companion object {
+        operator fun <A, T> invoke(
+            input: Input<A>,
+            mapFailures: (List<Throwable>) -> Throwable = ::CompositionError,
+            transform: (A) -> T,
+        ): Composition<T> {
+            var previous: Signal<A>? = null
+            var cached: Signal<T>? = null
+            return Composition(input) {
+                val state = input.read()
+                if (state == previous) return@Composition checkNotNull(cached)
+                val errors = state.errors.toMutableList()
+                val value = try {
+                    state.update.value.map(transform)
+                } catch (error: Exception) {
+                    errors += error
+                    Availability.Unavailable
+                }
+                val update = Update(value, if (errors.isEmpty()) null else mapFailures(errors))
+                Signal(update, state.revision, errors).also {
+                    previous = state
+                    cached = it
+                }
+            }
+        }
+
+        operator fun <A, B, T> invoke(
+            a: Input<A>, b: Input<B>,
+            mapFailures: (List<Throwable>) -> Throwable = ::CompositionError,
+            transform: (A, B) -> T,
+        ) = invoke(a.zip(b), mapFailures) { (x, y) -> transform(x, y) }
+
+        operator fun <A, B, C, T> invoke(
+            a: Input<A>, b: Input<B>, c: Input<C>,
+            mapFailures: (List<Throwable>) -> Throwable = ::CompositionError,
+            transform: (A, B, C) -> T,
+        ) = invoke(a.zip(b), c, mapFailures) { (x, y), z -> transform(x, y, z) }
+    }
+}

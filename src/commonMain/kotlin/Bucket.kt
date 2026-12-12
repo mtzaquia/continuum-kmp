@@ -31,15 +31,21 @@ class Bucket<T, Op, R : RemoteKind> internal constructor(
         set(value) { state.clock = value }
 
     init {
-        state.log("configured", trace = true)
+        Continuum.emit(trace = true) {
+            "[lifecycle] configured ${state.identity} local=1 writable=1 remote=${remote != null} " +
+                "paginated=${remote?.kind == RemoteKind.Paginated} invalidations=${if (local.invalidations == null) 0 else 1} " +
+                "stale-after=${remote?.staleAfter.secondsText()}"
+        }
         local.invalidations?.let { events ->
             state.scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                events.catch { state.log("invalidation stream failed") }.collect {
+                events.catch { state.failure("invalidation stream", it) }.collect {
                     try {
-                        reset()
+                        operation {
+                            state.log("invalidation") { "received" }
+                            reset()
+                        }
                     } catch (_: Exception) {
                         ensureActive()
-                        state.log("invalidation failed")
                     }
                 }
             }
@@ -47,10 +53,10 @@ class Bucket<T, Op, R : RemoteKind> internal constructor(
     }
 
     suspend fun load() = request(LoadPolicy.Automatic)
-    internal suspend fun request(policy: LoadPolicy) = loads.load(policy)
-    internal suspend fun requestPage() = loads.next()
-    suspend fun mutate(operation: Op): MutationResult = edits.run { plan(operation) }
-    suspend fun reset() = edits.reset()
+    internal suspend fun request(policy: LoadPolicy) = state.perform("load") { loads.load(policy) }
+    internal suspend fun requestPage() = state.perform("next-page") { loads.next() }
+    suspend fun mutate(operation: Op): MutationResult = state.perform("mutate") { edits.run { plan(operation) } }
+    suspend fun reset() = state.perform("reset") { edits.reset() }
 
     override suspend fun loadForComposition(policy: CompositionLoadPolicy) {
         try {
@@ -100,9 +106,27 @@ internal class BucketState<T>(
     var commit: CompletableDeferred<Unit>? = null
         private set
     private val io = Mutex()
-    private val instance = Continuum.newId()
+    val identity = if (DIAGNOSTICS) "bucket=\"${name.escapedName()}\" instance=${Continuum.newId()}" else ""
 
-    fun log(event: String, trace: Boolean = false) = Continuum.log(name, instance, event, trace)
+    suspend inline fun log(category: String, trace: Boolean = false, event: () -> String) {
+        Continuum.emit(trace) {
+            val id = currentCoroutineContext()[OperationId]?.id
+            "[$category]" + (if (id == null) "" else "[op:$id]") + " ${event()} $identity"
+        }
+    }
+
+    suspend fun failure(action: String, error: Throwable) = log("operation") {
+        if (error is CancellationException) "$action cancelled" else "$action failed error=${error::class.simpleName}"
+    }
+
+    suspend inline fun <V> perform(action: String, crossinline block: suspend () -> V) = operation {
+        try {
+            block()
+        } catch (error: Throwable) {
+            if (DIAGNOSTICS) failure(action, error)
+            throw error
+        }
+    }
 
     fun publish(next: Published<T>, reset: Boolean = false, refresh: Boolean = false) {
         published = next
@@ -134,12 +158,14 @@ internal class BucketState<T>(
     }
 
     suspend fun read(): Availability<T> = io.withLock {
-        log("storage read", trace = true)
-        coroutineScope { runCatching { checkNotNull(local.store).read() } }.getOrThrow()
+        log("load", trace = true) { "local read started" }
+        coroutineScope { runCatching { checkNotNull(local.store).read() } }.getOrThrow().also {
+            log("load", trace = true) { if (it.isAvailable) "local hit" else "local miss" }
+        }
     }
 
     suspend fun write(change: LocalWrite<T>): Availability<T> = io.withLock {
-        log("storage write", trace = true)
+        log("persistence", trace = true) { "write started" }
         // Isolate store cancellation, but remember a successful, non-cancellable commit
         // before the scope checks caller cancellation. Rollback must undo that write.
         var committed: Availability<T>? = null
@@ -150,6 +176,7 @@ internal class BucketState<T>(
         }
         val result = checkNotNull(committed)
         if (result.isAvailable != change.payload.isAvailable) throw InconsistentStoredAvailability(name)
+        log("persistence", trace = true) { "write completed" }
         result
     }
 }

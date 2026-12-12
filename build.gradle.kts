@@ -15,6 +15,12 @@ kotlin {
     iosArm64()
     iosSimulatorArm64()
 
+    // The Android KMP plugin produces a single variant. Opt in only for development artifacts.
+    val diagnostics = providers.gradleProperty("continuumDiagnostics").orNull.toBoolean()
+    sourceSets.commonMain {
+        kotlin.srcDir(if (diagnostics) "src/diagnostics/enabled" else "src/diagnostics/disabled")
+    }
+
     sourceSets.commonMain.dependencies {
         api("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0")
         implementation("org.jetbrains.kotlinx:atomicfu:0.33.0")

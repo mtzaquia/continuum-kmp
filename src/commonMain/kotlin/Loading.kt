@@ -6,13 +6,13 @@ import kotlinx.coroutines.sync.withLock
 // Carry source failures as data so each waiter sees the exact error in the publication.
 private typealias Load = Deferred<Result<Unit>>
 
-private class Read(var mayPublish: Boolean) {
+private class Read(var mayPublish: Boolean, val operation: String?) {
     lateinit var task: Load
     var automatic = false
     var refresh: Load? = null
 }
 
-private class Fetching(val page: Boolean) {
+private class Fetching(val page: Boolean, val operation: String?) {
     lateinit var task: Load
 }
 
@@ -38,7 +38,8 @@ internal class Loading<T>(private val state: BucketState<T>) {
     }
 
     // Called with the gate held. An old task cannot publish after it loses its slot.
-    fun supersede() {
+    suspend fun supersede() {
+        remote?.let { state.log("operation") { "superseded active=${it.operation}" } }
         local?.task?.cancel()
         remote?.task?.cancel()
         local = null
@@ -50,6 +51,18 @@ internal class Loading<T>(private val state: BucketState<T>) {
         val interval = state.remote?.staleAfter ?: return false
         val validated = state.published.checkpoint?.validated ?: return true
         return validated.elapsedNow() >= interval
+    }
+
+    private fun freshness(): String {
+        val interval = state.remote?.staleAfter ?: return "freshness=unlimited"
+        val age = state.published.checkpoint?.validated?.elapsedNow()
+        val status = when {
+            age == null -> "unvalidated"
+            age >= interval -> "stale"
+            else -> "fresh"
+        }
+        val elapsed = if (age == null) "" else " age=${age.secondsText()}"
+        return "freshness=$status$elapsed stale-after=${interval.secondsText()}"
     }
 
     private suspend inline fun <V> ready(waitForCommit: () -> Boolean, decide: () -> V): V {
@@ -65,7 +78,7 @@ internal class Loading<T>(private val state: BucketState<T>) {
     }
 
     suspend fun load(policy: LoadPolicy) {
-        state.log("load $policy")
+        state.log("load") { "requested policy=${policy.toString().lowercase()} established=${state.publication.snapshots.value.value.isAvailable}" }
         var read: Read? = null
         val automatic = policy == LoadPolicy.Automatic
         val task = ready({ !automatic || remote?.page == true }) {
@@ -74,7 +87,10 @@ internal class Loading<T>(private val state: BucketState<T>) {
             val fetching = remote?.takeUnless { it.page }
             when {
                 policy == LoadPolicy.Remote -> refresh()
-                automatic && fetching != null -> fetching.task
+                automatic && fetching != null -> {
+                    state.log("load") { "joined active=${fetching.operation}" }
+                    fetching.task
+                }
                 policy == LoadPolicy.Local ||
                     (!established && state.local.store != null) ||
                     (local != null && remote == null && !stale() && !current.unsaved) -> {
@@ -82,14 +98,22 @@ internal class Loading<T>(private val state: BucketState<T>) {
                         if (!established && remote == null) miss()
                         null
                     } else {
-                        val active = local ?: startRead()
+                        val active = local?.also {
+                            state.log("load") { "joined local active=${it.operation}" }
+                        } ?: startRead()
                         if (automatic) active.automatic = true
                         read = active
                         active.task
                     }
                 }
-                established && !stale() -> null
-                state.remote != null -> refresh()
+                established && !stale() -> {
+                    state.log("load") { "returned memory ${current.summary()} ${freshness()}" }
+                    null
+                }
+                state.remote != null -> {
+                    state.log("load") { "requires remote validation ${freshness()}" }
+                    refresh()
+                }
                 else -> { miss(); null }
             }
         }
@@ -101,11 +125,12 @@ internal class Loading<T>(private val state: BucketState<T>) {
         else state.publish(state.published.copy(update = Update(), localError = false))
     }
 
-    private fun startRead(): Read {
-        val read = Read(remote?.page != true && !state.published.unsaved)
+    private suspend fun startRead(): Read {
+        val context = operationContext()
+        val read = Read(remote?.page != true && !state.published.unsaved, context[OperationId]?.id)
         local = read
         progress()
-        read.task = state.scope.async {
+        read.task = state.scope.async(context) {
             val result = runCatching { state.read() }
             val job = currentCoroutineContext().job
             withContext(NonCancellable) {
@@ -126,24 +151,31 @@ internal class Loading<T>(private val state: BucketState<T>) {
         return read
     }
 
-    private fun publishRead(read: Read, result: Result<Availability<T>>) {
+    private suspend fun publishRead(read: Read, result: Result<Availability<T>>) {
         val old = state.published
         val value = result.getOrElse {
             state.publish(old.copy(update = old.update.copy(error = it), localError = true))
-            state.log("local load failed")
             return
         }
         val validate = read.automatic && state.remote != null && (!value.isAvailable || stale())
         if (value.isAvailable) {
             val error = if (old.localError) null else old.update.error
             state.publish(old.copy(update = Update(value, error), localError = false))
+            state.log("load") { "published local ${state.published.summary()}" }
         } else if (!validate) miss()
-        if (validate && read.refresh == null) read.refresh = refresh()
+        if (validate && read.refresh == null) {
+            state.log("load") { "requires remote validation ${freshness()}" }
+            read.refresh = refresh()
+        }
     }
 
-    private fun refresh(): Load {
+    private suspend fun refresh(): Load {
         val active = remote
-        if (active != null && !active.page) return active.task
+        if (active != null && !active.page) {
+            state.log("load") { "joined active=${active.operation}" }
+            return active.task
+        }
+        if (active != null) state.log("operation") { "superseded page active=${active.operation}" }
         active?.task?.cancel()
         val task = startFetch(checkNotNull(state.remote).fetch)
         local?.let { if (it.automatic && it.refresh == null) it.refresh = task }
@@ -151,7 +183,7 @@ internal class Loading<T>(private val state: BucketState<T>) {
     }
 
     suspend fun next() {
-        state.log("next page")
+        state.log("pagination") { "requested" }
         while (true) {
             var wait: Read? = null
             var retry = false
@@ -163,6 +195,7 @@ internal class Loading<T>(private val state: BucketState<T>) {
                 when {
                     fetching != null -> {
                         retry = !fetching.page
+                        state.log("pagination") { (if (retry) "waiting" else "joined") + " active=${fetching.operation}" }
                         fetching.task
                     }
                     read != null && read.automatic && !current.update.value.isAvailable -> {
@@ -171,7 +204,10 @@ internal class Loading<T>(private val state: BucketState<T>) {
                         read.task
                     }
                     checkpoint == null || !current.update.value.isAvailable -> throw InitialPageNotLoaded(state.name)
-                    checkpoint.next == null -> null
+                    checkpoint.next == null -> {
+                        state.log("pagination") { "exhausted ${current.summary()}" }
+                        null
+                    }
                     else -> startFetch(checkpoint.next, current)
                 }
             }
@@ -180,14 +216,15 @@ internal class Loading<T>(private val state: BucketState<T>) {
         }
     }
 
-    private fun startFetch(fetch: Fetch<T>, base: Published<T>? = null): Load {
-        val current = Fetching(base != null)
+    private suspend fun startFetch(fetch: Fetch<T>, base: Published<T>? = null): Load {
+        val context = operationContext()
+        val current = Fetching(base != null, context[OperationId]?.id)
         remote = current
         progress()
-        current.task = state.scope.async {
+        current.task = state.scope.async(context) {
             val job = currentCoroutineContext().job
             val result = runCatching {
-                state.log("fetch started", trace = true)
+                state.log("load", trace = true) { "fetch started" }
                 val response = coroutineScope { runCatching { fetch() } }.getOrThrow()
                 state.gate.withLock {
                     job.ensureActive()
@@ -206,11 +243,10 @@ internal class Loading<T>(private val state: BucketState<T>) {
                         result.fold(onSuccess = {
                             local?.mayPublish = false
                             state.publish(it, refresh = base == null)
-                            state.log("fetch completed")
+                            state.log(if (current.page) "pagination" else "load") { "completed remote ${it.summary()}" }
                         }, onFailure = {
                             val old = state.published
                             state.publish(old.copy(update = old.update.copy(error = it), localError = false))
-                            state.log("fetch failed")
                         })
                     } finally {
                         remote = null

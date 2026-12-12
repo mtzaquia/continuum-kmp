@@ -13,20 +13,21 @@ internal class Mutations<T>(private val state: BucketState<T>, private val loads
             val lane = state.lane
             (lane to lane.tail).also { lane.tail = done }
         }
+        state.log("mutation") { "requested mutate queued=${previous != null}" }
         // A cancelled waiter must not let its successor jump over an unfinished predecessor.
         withContext(NonCancellable) { previous?.await() }
         return try {
             currentCoroutineContext().ensureActive()
             state.gate.withLock { requireOwner(lane) }
-            state.log("mutation started")
             val result = plan().run(Execution(lane))
             currentCoroutineContext().ensureActive()
-            state.gate.withLock { lane.rollback = null }
-            state.log("mutation completed")
+            state.gate.withLock {
+                lane.rollback = null
+                state.log("mutation") { "completed mutate ${state.published.summary()}" }
+            }
             result
         } catch (failure: Throwable) {
             rollback(lane)
-            state.log("mutation failed")
             currentCoroutineContext().ensureActive()
             throw failure
         } finally {
@@ -52,7 +53,7 @@ internal class Mutations<T>(private val state: BucketState<T>, private val loads
         val job = currentCoroutineContext().job
         val lane = state.afterCommit {
             state.scope.ensureActive()
-            state.log("reset")
+            state.log("mutation") { "requested reset" }
             loads.supersede()
             val old = state.lane
             val next = Lane(old.rollback ?: Rollback(state.published))
@@ -81,6 +82,7 @@ internal class Mutations<T>(private val state: BucketState<T>, private val loads
             state.gate.withLock {
                 requireOwner(lane)
                 state.publish(state.published.copy(unsaved = false))
+                state.log("mutation") { "completed reset" }
                 lane.rollback = null
                 if (committing) state.finishCommit()
             }
@@ -106,8 +108,8 @@ internal class Mutations<T>(private val state: BucketState<T>, private val loads
         if (stored != null) {
             try {
                 state.write(stored.write())
-            } catch (_: Exception) {
-                state.log("rollback write failed")
+            } catch (failure: Exception) {
+                state.failure("rollback write", failure)
             } finally {
                 state.gate.withLock { state.finishCommit() }
             }
@@ -118,7 +120,7 @@ internal class Mutations<T>(private val state: BucketState<T>, private val loads
         override suspend fun beforeRemote() {
             currentCoroutineContext().ensureActive()
             state.gate.withLock { requireOwner(lane) }
-            state.log("mutation endpoint", trace = true)
+            state.log("mutation", trace = true) { "endpoint started" }
         }
 
         override suspend fun optimistic(edit: (T) -> Availability<T>?) {
@@ -162,7 +164,7 @@ internal class Mutations<T>(private val state: BucketState<T>, private val loads
                 MutationResult.Completed
             } catch (failure: Exception) {
                 currentCoroutineContext().ensureActive()
-                state.log("confirmed write failed")
+                state.failure("confirmed write", failure)
                 MutationResult.CompletedWithPersistenceFailure(failure)
             }
         }

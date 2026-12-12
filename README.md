@@ -175,4 +175,8 @@ Use the Gradle wrapper with JDK 21 or later and Android SDK 37. The iOS tasks re
 
 The Android library is written to `build/outputs/aar/continuum.aar`. For the Kotlin contracts and runnable examples, see the [shared tests](src/commonTest/kotlin).
 
-Diagnostics default to off. Set `Continuum.debug` to `Continuum.DebugLogLevel.Normal` or `Trace` in development. Events use standard output and include the configured name and an instance number. Use static names without private data. Enable logging only in debug builds of your application.
+## Diagnostics
+
+The default artifact compiles out diagnostic emission. The Android KMP library has a single variant, so enable diagnostic code explicitly for a development build with `-PcontinuumDiagnostics=true`. Leave this property unset for distribution.
+
+In that build, `Continuum.debug` still defaults to `Off`. Select `Continuum.DebugLogLevel.Normal` to see requests, shared work, freshness, results and failures. Select `Trace` to include setup, source and persistence steps. Events go to standard output. Nested work inherits its operation ID and joined requests identify the active operation. Names are escaped. Use static names without private data. Values, keys, cursors and error messages stay out of the log.

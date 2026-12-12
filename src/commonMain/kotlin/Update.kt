@@ -46,6 +46,7 @@ internal data class Signal<out T>(
     val update: Update<T>,
     val revision: Revision = Revision(),
     val errors: List<Throwable> = listOfNotNull(update.error),
+    val idleInputs: List<Boolean> = listOf(!update.value.isAvailable && errors.isEmpty()),
 )
 
 // StateFlow normally discards an equal replacement entirely. Keep the committed

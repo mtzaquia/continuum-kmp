@@ -1,0 +1,170 @@
+package com.mtzaquia.continuum
+
+import com.mtzaquia.continuum.Availability.*
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.*
+import kotlin.test.*
+
+class CompositionParityTest {
+    private class Source<T>(
+        initial: Update<T>,
+        val request: suspend (CompositionLoadPolicy) -> Unit = {},
+    ) : UpdateSource<T> {
+        override val snapshots = MutableStateFlow(initial)
+        override suspend fun loadForComposition(policy: CompositionLoadPolicy) = request(policy)
+    }
+
+    @Test fun changingIncidentalStateDoesNotReevaluateACachedInput() = scenario {
+        val currency = MutableStateFlow("EUR")
+        var suffix = "first"
+        var calls = 0
+        Composition(Input(currency)) { calls++; "$it $suffix" }.use {
+            suffix = "second"
+            it.load()
+            assertEquals("EUR first", it.value.get())
+            assertEquals(1, calls)
+            currency.value = "GBP"
+            it.load()
+            assertEquals("GBP second", it.value.get())
+            assertEquals(2, calls)
+        }
+    }
+
+    @Test fun resetPrecedesSimultaneousSiblingFailureThroughNestedCompositions() = scenario {
+        // Both readers see the same version, regardless of observation scheduling.
+        val changed = MutableStateFlow(false)
+        val problem = IllegalStateException("permissions")
+        val user = Input({ Signal(if (changed.value) Update() else Update(Available(1))) }, changed, {})
+        val permission = Input({
+            Signal(if (changed.value) Update(error = problem) else Update(Available(2)))
+        }, changed, {})
+        Composition(user, permission) { a, b -> a + b }.use { inner ->
+            Composition(Input(inner)) { it * 2 }.use { parent ->
+                val stream = async(start = CoroutineStart.UNDISPATCHED) { parent.updates.take(3).toList() }
+                changed.value = true
+                parent.load()
+                val results = stream.await()
+                assertEquals(6, results.first().value.get())
+                assertTrue(results[1].idle)
+                assertSame(problem, assertIs<CompositionError>(results.last().error).errors.single())
+                assertEquals(parent.latest, parent.updates.first())
+            }
+        }
+    }
+
+    @Test fun optionalInputConsumesResetButPreservesItsError() = scenario {
+        val source = Source(Update<Int?>(Available(1)))
+        val optional: Input<Int?> = Input(source).optional()
+        Composition(optional) { it ?: 0 }.use { parent ->
+            val events = async(start = CoroutineStart.UNDISPATCHED) { parent.updates.take(3).toList() }
+            source.snapshots.value = Update()
+            parent.load()
+            source.snapshots.value = Update(error = IllegalStateException("offline"))
+            parent.load()
+            val observed = events.await()
+            assertEquals(listOf(1, 0, 0), observed.map { it.value.get() })
+            assertEquals("offline", observed.last().error?.message)
+        }
+    }
+
+    @Test fun sourceErrorsPrecedeTransformFailuresAndRecoverTogether() = scenario {
+        val required = Source(Update(Available(1), IllegalStateException("a")))
+        val optional = Source(Update<Int>(error = IllegalStateException("b")))
+        Composition(Input(required), Input(optional).optional()) { x, y -> x + checkNotNull(y) { "c" } }.use {
+            assertEquals(listOf("a", "b", "c"), assertIs<CompositionError>(it.error).errors.map { e -> e.message })
+            assertFalse(it.isLoaded)
+            required.snapshots.value = Update(Available(1))
+            optional.snapshots.value = Update(Available(2))
+            it.load()
+            assertEquals(Update(Available(3)), it.latest)
+        }
+    }
+
+    @Test fun graphUsesSelectedPolicyOnceAcrossSharedInputsAndPartitions() = scenario {
+        for (policy in CompositionLoadPolicy.entries) {
+            var calls = 0
+            val parts = Partitioned { key: String ->
+                Bucket(local = LocalSource.read({ Available("local$key") }) { it },
+                    remote = RemoteSource.snapshot { calls++; "remote$key" })
+            }
+            val local = Bucket(LocalSource.read({ Available(1) }) { it })
+            val source = parts["a"]
+            Composition(Input(source)) { it }.use { child ->
+                Composition(Input(local), Input(source).optional(), Input(child)) { a, b, c -> "$a/$b/$c" }.use {
+                    it.load(policy)
+                    val force = policy == CompositionLoadPolicy.RemoteWhenAvailable
+                    assertEquals(if (force) "1/remotea/remotea" else "1/locala/locala", it.value.get())
+                    assertEquals(if (force) 1 else 0, calls)
+                    assertFalse(parts["b"].isLoaded)
+                }
+            }
+        }
+    }
+
+    @Test fun overlappingLoadsTrackProgressUntilBothSettle() = scenario {
+        val release = CompletableDeferred<Unit>()
+        val entered = CompletableDeferred<Unit>()
+        val source = Source(Update(Available(1))) {
+            if (it == CompositionLoadPolicy.Automatic) { entered.complete(Unit); release.await() }
+        }
+        Composition(Input(source)) { it }.use { result ->
+            val states = async(start = CoroutineStart.UNDISPATCHED) { result.loading.take(3).toList() }
+            val load = async { result.load() }
+            entered.await()
+            result.load(CompositionLoadPolicy.Local)
+            assertTrue(result.isLoading)
+            release.complete(Unit)
+            load.await()
+            assertFalse(result.isLoading)
+            assertEquals(listOf(false, true, false), states.await())
+        }
+    }
+
+    @Test fun cancellingGraphCancelsSharedExternalLoadOnce() = scenario {
+        var calls = 0
+        val entered = CompletableDeferred<Unit>()
+        val stopped = CompletableDeferred<Unit>()
+        val source = Source(Update(Available(2))) {
+            calls++
+            entered.complete(Unit)
+            try { awaitCancellation() } finally { stopped.complete(Unit) }
+        }
+        Composition(Input(source)) { it }.use { child ->
+            Composition(Input(child), Input(child)) { a, b -> a + b }.use { parent ->
+                val load = launch { parent.load() }
+                entered.await()
+                load.cancelAndJoin()
+                stopped.await()
+                assertFalse(parent.isLoading || child.isLoading)
+                assertEquals(1, calls)
+                assertEquals(Update(Available(4)), parent.latest)
+            }
+        }
+    }
+
+    @Test fun cancellingGraphLeavesSharedBucketFetchRunning() = scenario {
+        val reply = CompletableDeferred<Int>()
+        val started = CompletableDeferred<Unit>()
+        val bucket = Bucket(remote = RemoteSource.snapshot { started.complete(Unit); reply.await() })
+        Composition(Input(bucket)) { it }.use { result ->
+            val load = launch { result.load() }
+            started.await()
+            load.cancel()
+            assertTrue(bucket.isLoading)
+            reply.complete(4)
+            load.join()
+            result.snapshots.first { it.value == Available(4) }
+            assertFalse(result.isLoading)
+        }
+    }
+
+    @Test fun closingCompositionReleasesStateFlowObservation() = scenario {
+        val state = MutableStateFlow(1)
+        val composition = Composition(Input(state)) { it }
+        state.subscriptionCount.first { it == 1 }
+        composition.close()
+        state.subscriptionCount.first { it == 0 }
+        state.value = 2
+        assertEquals(1, composition.value.get())
+    }
+}

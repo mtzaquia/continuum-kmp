@@ -53,7 +53,9 @@ class Input<T> internal constructor(
         val pair = if (first is Availability.Available && second is Availability.Available)
             Availability.Available(first.value to second.value) else Availability.Unavailable
         val revision = Revision(a.revision.reset + b.revision.reset, a.revision.refresh + b.revision.refresh)
-        Signal(Update(pair), revision, a.errors + b.errors)
+        // A missing input can reset in the same pass that a sibling fails.
+        // The aggregate value and errors alone cannot distinguish that from a failure.
+        Signal(Update(pair), revision, a.errors + b.errors, a.idleInputs + b.idleInputs)
     }, merge(changes, other.changes)) { session ->
         coroutineScope {
             launch { load(session) }
@@ -84,8 +86,11 @@ class Composition<T> private constructor(
     private val lock = SynchronizedObject()
     private val output = Publication<T>(Update())
     private var revision = Revision()
-    private val loads = MutableStateFlow(0)
-    val isLoading get() = loads.value > 0
+    private var previousIdle = emptyList<Boolean>()
+    private var activeLoads = 0
+    private val progress = MutableStateFlow(false)
+    val loading = progress.asStateFlow()
+    val isLoading get() = loading.value
     override val snapshots = output.snapshots
     val updates = output.updates
     internal val signal = output.signal
@@ -99,7 +104,9 @@ class Composition<T> private constructor(
 
     private fun recompute() = synchronized(lock) {
         val next = evaluate()
-        val reset = next.revision.reset != revision.reset || (!latest.idle && next.update.idle)
+        val reset = next.revision.reset != revision.reset || (!latest.idle && next.update.idle) ||
+            previousIdle.indices.any { !previousIdle[it] && next.idleInputs[it] }
+        previousIdle = next.idleInputs
         output.publish(next.update, reset, next.revision.refresh != revision.refresh, next.errors)
         revision = next.revision
     }
@@ -108,12 +115,12 @@ class Composition<T> private constructor(
 
     internal suspend fun load(session: LoadSession) {
         currentCoroutineContext().ensureActive()
-        loads.update { it + 1 }
+        synchronized(lock) { progress.value = ++activeLoads > 0 }
         try {
             input.load(session)
             recompute()
         } finally {
-            loads.update { it - 1 }
+            synchronized(lock) { progress.value = --activeLoads > 0 }
         }
     }
 
@@ -139,7 +146,7 @@ class Composition<T> private constructor(
                     Availability.Unavailable
                 }
                 val update = Update(value, if (errors.isEmpty()) null else mapFailures(errors))
-                Signal(update, state.revision, errors).also {
+                Signal(update, state.revision, errors, state.idleInputs).also {
                     previous = state
                     cached = it
                 }

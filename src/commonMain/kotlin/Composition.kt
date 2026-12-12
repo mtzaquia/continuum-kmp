@@ -136,8 +136,19 @@ class Composition<T> private constructor(
             var previous: Signal<A>? = null
             var cached: Signal<T>? = null
             return Composition(input) {
-                val state = input.read()
+                var state = input.read()
                 if (state == previous) return@Composition checkNotNull(cached)
+                // A background publication can land between sibling reads. Confirm the
+                // combined sample before invoking user code. Under continuous changes,
+                // keep the last result and let the next invalidation drive evaluation.
+                if (state.idleInputs.size > 1) {
+                    val second = input.read()
+                    if (state != second) {
+                        if (second != input.read()) return@Composition cached ?: Signal(Update())
+                        state = second
+                        if (state == previous) return@Composition checkNotNull(cached)
+                    }
+                }
                 val errors = state.errors.toMutableList()
                 val value = try {
                     state.update.value.map(transform)

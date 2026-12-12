@@ -120,8 +120,27 @@ class CompositionParityTest {
         }
     }
 
+    @Test fun aChangeBetweenSiblingReadsNeverPublishesAMixedOutcome() = scenario {
+        var version = 0
+        var advance = false
+        val first = Input({ Signal(Update(Available(version))) }, emptyFlow<Unit>(), {})
+        val second = Input({
+            if (advance) {
+                advance = false
+                version++
+            }
+            Signal(Update(Available(version)))
+        }, emptyFlow<Unit>(), {})
+        val seen = mutableListOf<Pair<Int, Int>>()
+        Composition(first, second) { a, b -> (a to b).also { seen += it } }.use {
+            advance = true
+            it.load()
+            assertEquals(1 to 1, it.value.get())
+            assertEquals(listOf(0 to 0, 1 to 1), seen)
+        }
+    }
+
     @Test fun resetPrecedesSimultaneousSiblingFailureThroughNestedCompositions() = scenario {
-        // Both readers see the same version, regardless of observation scheduling.
         val changed = MutableStateFlow(false)
         val problem = IllegalStateException("permissions")
         val user = Input({ Signal(if (changed.value) Update() else Update(Available(1))) }, changed, {})

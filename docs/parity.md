@@ -1,10 +1,11 @@
 # Kotlin compatibility with Continuum
 
-The current reference is [Swift main at 1abcac5](https://github.com/mtzaquia/continuum/tree/1abcac591dbbf216360af8561c96992c389e0e0f). The original review covered the public API, implementation, consumer guides and all 11 test suites in [3.0.0-beta.3](https://github.com/mtzaquia/continuum/tree/v3.0.0-beta.3).
+The current reference is [Swift main at 0060f3a](https://github.com/mtzaquia/continuum/tree/0060f3a051e02a18aaac0514cbae6b2e62445643). The original review covered the public API, implementation, consumer guides and all 11 test suites in [3.0.0-beta.3](https://github.com/mtzaquia/continuum/tree/v3.0.0-beta.3).
 
 ## Changes since beta.3
 
 - [1abcac5](https://github.com/mtzaquia/continuum/commit/1abcac591dbbf216360af8561c96992c389e0e0f) removed `latest` and separated snapshot and page failures. [Consumer checks](../tests/api) verify the API change. [Load tests](../src/commonTest/kotlin/LoadParityTest.kt) cover silent supersession and caller cancellation. [Pagination tests](../src/commonTest/kotlin/PaginationTest.kt) cover waiting pages, preserved load errors, composition updates and cursor retry.
+- [0060f3a](https://github.com/mtzaquia/continuum/commit/0060f3a051e02a18aaac0514cbae6b2e62445643) preserves the snapshot when a source cancels its request. The load tests check local reads, validation after a cache hit, remote fetches, writes and derived errors. The pagination tests verify that page cancellation still throws and leaves the cursor usable.
 
 ## Coverage by contract
 
@@ -12,7 +13,7 @@ The counts below refer to Swift test declarations. Kotlin groups related cases a
 
 | Swift suite | Count | Kotlin evidence |
 | --- | ---: | --- |
-| BucketTests | 72 | [Bucket](../src/commonTest/kotlin/BucketTest.kt), [Observation](../src/commonTest/kotlin/ObservationTest.kt) and [Partitioned](../src/commonTest/kotlin/PartitionedTest.kt) cover replay, recovery, nullable values, explicit reset and per-key identity. Loading, edits and paging also use the focused suites below. |
+| BucketTests | 75 | [Bucket](../src/commonTest/kotlin/BucketTest.kt), [Observation](../src/commonTest/kotlin/ObservationTest.kt) and [Partitioned](../src/commonTest/kotlin/PartitionedTest.kt) cover replay, recovery, nullable values, explicit reset and per-key identity. Loading, edits and paging also use the focused suites below. |
 | BucketTypeTests | 15 | [Collection parity](../src/commonTest/kotlin/CollectionParityTest.kt) checks duplicate handling, position versus key, reindexing and replacement. [Consumer compilation](../tests/api) checks read-only, mutable, local, snapshot, paginated and partitioned declarations. |
 | LocalSourceTests | 32 | [Bucket](../src/commonTest/kotlin/BucketTest.kt), [Source ordering](../src/commonTest/kotlin/SourceOrderingTest.kt) and [Observation](../src/commonTest/kotlin/ObservationTest.kt) check canonical storage results, equal instances, explicit reads, invalidation and write consistency. |
 | FreshnessTests | 22 | [Load parity](../src/commonTest/kotlin/LoadParityTest.kt) and [Pagination](../src/commonTest/kotlin/PaginationTest.kt) use a controllable clock for unvalidated, fresh, expired and unlimited snapshots. Full commits renew validation. Edits and pages preserve it. |

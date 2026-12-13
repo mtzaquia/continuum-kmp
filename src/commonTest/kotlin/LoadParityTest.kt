@@ -9,6 +9,70 @@ import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TestTimeSource
 
 class LoadParityTest {
+    @Test fun cancelledLocalReadLeavesIdleWithoutRemoteFallback() = scenario {
+        var fetches = 0
+        val bucket = Bucket(
+            local = LocalSource.read<Int>({ throw CancellationException("read") }) { it },
+            remote = RemoteSource.snapshot { ++fetches },
+        )
+        val updates = mutableListOf<Update<Int>>()
+        val watcher = launch(Dispatchers.Unconfined) { bucket.updates.collect { updates += it } }
+        bucket.load()
+        watcher.cancelAndJoin()
+        assertEquals(0, fetches)
+        assertTrue(updates.isEmpty())
+        assertEquals(Update<Int>(), bucket.snapshots.value)
+        assertFalse(bucket.isLoading)
+    }
+
+    @Test fun cancelledFetchOrWriteLeavesValueAndPreviousErrorUntouched() = scenario {
+        for (duringWrite in listOf(false, true)) for (priorFailure in listOf(false, true)) {
+            val problem = IllegalStateException("refresh")
+            var requests = 0
+            var writes = 0
+            val bucket = Bucket(
+                local = LocalSource.read({ Available(1) }) { writes++; throw CancellationException("write") },
+                remote = RemoteSource.snapshot {
+                    if (++requests == 1 && priorFailure) throw problem
+                    if (!duringWrite) throw CancellationException("fetch")
+                    2
+                },
+            )
+            bucket.load(LoadPolicy.Local)
+            if (priorFailure) bucket.load(LoadPolicy.Remote)
+            val before = Update(Available(1), if (priorFailure) problem else null)
+            val updates = mutableListOf<Update<Int>>()
+            val watcher = launch(Dispatchers.Unconfined) { bucket.updates.collect { updates += it } }
+            Composition(Input(bucket)) { it * 2 }.use { derived ->
+                val mapped = derived.error
+                derived.load(CompositionLoadPolicy.RemoteWhenAvailable)
+                assertSame(mapped, derived.error)
+                assertEquals(2, derived.value.get())
+            }
+            watcher.cancelAndJoin()
+            assertEquals(listOf(before), updates)
+            assertEquals(before, bucket.snapshots.value)
+            assertFalse(bucket.isLoading)
+            assertEquals(if (priorFailure) 2 else 1, requests)
+            assertEquals(if (duringWrite) 1 else 0, writes)
+        }
+    }
+
+    @Test fun cancelledValidationLeavesTheCacheHitAvailableForRetry() = scenario {
+        var requests = 0
+        val bucket = Bucket(
+            local = LocalSource.read({ Available(1) }) { it },
+            remote = RemoteSource.snapshot(Duration.ZERO) {
+                if (++requests == 1) currentCoroutineContext().cancel()
+                2
+            },
+        )
+        bucket.load()
+        assertEquals(Update(Available(1)), bucket.snapshots.value)
+        bucket.load()
+        assertEquals(Update(Available(2)), bucket.snapshots.value)
+    }
+
     @Test fun cancelledCallerReturnsAfterSharedSnapshotWorkSettles() = scenario {
         for (policy in listOf(LoadPolicy.Local, LoadPolicy.Remote, LoadPolicy.Automatic)) {
             val entered = CompletableDeferred<Unit>()

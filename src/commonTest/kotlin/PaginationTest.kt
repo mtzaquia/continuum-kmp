@@ -71,6 +71,21 @@ class PaginationTest {
         assertEquals(listOf(2), bucket.value.get())
     }
 
+    @Test fun cancelledPageSourceThrowsAndLeavesCursorForRetry() = scenario {
+        var attempts = 0
+        val bucket = Bucket(remote = RemoteSource.initial(first = { Page(listOf(1), 2) }) {
+            if (++attempts == 1) throw CancellationException("page")
+            Page(listOf(it), null)
+        })
+        bucket.load()
+        assertFailsWith<CancellationException> { bucket.loadNext() }
+        assertEquals(Update(Available(listOf(1))), bucket.snapshots.value)
+        assertTrue(bucket.pagination.hasNextPage)
+        assertFalse(bucket.pagination.isLoadingNextPage)
+        bucket.loadNext()
+        assertEquals(listOf(1, 2), bucket.value.get())
+    }
+
     @Test fun pageRechecksCursorAfterFailedInitialReadOrFetch() = scenario {
         for (failLocally in listOf(true, false)) {
             val entered = CompletableDeferred<Unit>()

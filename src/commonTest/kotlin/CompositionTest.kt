@@ -54,11 +54,14 @@ class CompositionTest {
             remote = RemoteSource.snapshot<Int> { error("offline") },
             local = LocalSource.memory(4),
         )
-        Composition(Input(bucket), mapFailures = { IllegalArgumentException("mapped") }) { it + 1 }.use { child ->
+        var mappings = 0
+        Composition(Input(bucket), mapFailures = { mappings++; IllegalArgumentException("mapped") }) { it + 1 }.use { child ->
             Composition(Input(child)) { it * 2 }.use { parent ->
                 parent.load(CompositionLoadPolicy.RemoteWhenAvailable)
                 assertEquals(10, parent.value.get())
                 assertEquals("mapped", child.error?.message)
+                assertSame(child.error, child.updates.first().error)
+                assertEquals(1, mappings)
                 assertSame(bucket.error, assertIs<CompositionError>(parent.error).errors.single())
             }
         }

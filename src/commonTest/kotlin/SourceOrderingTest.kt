@@ -43,7 +43,7 @@ class SourceOrderingTest {
             releaseWrite.complete(Unit)
             remote.await()
             reset.await()
-            assertTrue(bucket.latest.idle)
+            assertTrue(bucket.snapshots.value.idle)
             assertEquals(listOf<Availability<Int>>(Available(1), Unavailable), writes)
         } finally {
             releaseRead.complete(Unit)
@@ -165,7 +165,7 @@ class SourceOrderingTest {
         val load = async { bucket.load(LoadPolicy.Remote) }
         started.await()
         events.emit(Unit)
-        assertFailsWith<CancellationException> { load.await() }
+        load.await()
         bucket.load()
         assertEquals(listOf(Update(Available(1)), Update(), Update(Available(3))), updates.await())
         bucket.close()

@@ -16,8 +16,8 @@ class MutationTest {
             mutate = { value: Int -> MutationPlan.update({ Available(value) }) { error("rejected") } },
         )
         bucket.load()
-        assertFails { bucket.load(LoadPolicy.Remote) }
-        val error = bucket.error
+        bucket.load(LoadPolicy.Remote)
+        val error = assertNotNull(bucket.error)
         disk = Available(2)
         assertEquals("rejected", assertFails { bucket.mutate(3) }.message)
         assertEquals(1, bucket.value.get())

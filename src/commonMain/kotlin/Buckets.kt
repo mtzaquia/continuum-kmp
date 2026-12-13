@@ -63,6 +63,7 @@ fun <ID, E, Op> Bucket(
 
 suspend fun Bucket<*, *, RemoteKind.None>.load(policy: LoadPolicy.LocalOnly) = request(policy)
 suspend fun <R : RemoteKind.Loading> Bucket<*, *, R>.load(policy: LoadPolicy) = request(policy)
+/** Throws page failures directly. The snapshot load error and retry cursor survive a failed page. */
 suspend fun Bucket<*, *, RemoteKind.Paginated>.loadNext() = requestPage()
 val Bucket<*, *, RemoteKind.Paginated>.pagination get() = pageState.value
 val Bucket<*, *, RemoteKind.Paginated>.paginationStates get() = pageState

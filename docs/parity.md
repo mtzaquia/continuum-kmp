@@ -1,6 +1,10 @@
-# Kotlin compatibility with Continuum 3.0.0-beta.3
+# Kotlin compatibility with Continuum
 
-The behavioral reference is [Swift commit 13ca5b9](https://github.com/mtzaquia/continuum/tree/13ca5b90e70a20541ccf7c50017cebee895747d5). The review covered the [public API and implementation](https://github.com/mtzaquia/continuum/tree/v3.0.0-beta.3/Sources/Continuum), all 11 [test suites](https://github.com/mtzaquia/continuum/tree/v3.0.0-beta.3/Tests/ContinuumTests) and the [consumer guides](https://github.com/mtzaquia/continuum/tree/v3.0.0-beta.3/docs).
+The current reference is [Swift main at 1abcac5](https://github.com/mtzaquia/continuum/tree/1abcac591dbbf216360af8561c96992c389e0e0f). The original review covered the public API, implementation, consumer guides and all 11 test suites in [3.0.0-beta.3](https://github.com/mtzaquia/continuum/tree/v3.0.0-beta.3).
+
+## Changes since beta.3
+
+- [1abcac5](https://github.com/mtzaquia/continuum/commit/1abcac591dbbf216360af8561c96992c389e0e0f) removed `latest` and separated snapshot and page failures. [Consumer checks](../tests/api) verify the API change. [Load tests](../src/commonTest/kotlin/LoadParityTest.kt) cover silent supersession and caller cancellation. [Pagination tests](../src/commonTest/kotlin/PaginationTest.kt) cover waiting pages, preserved load errors, composition updates and cursor retry.
 
 ## Coverage by contract
 
@@ -8,7 +12,7 @@ The counts below refer to Swift test declarations. Kotlin groups related cases a
 
 | Swift suite | Count | Kotlin evidence |
 | --- | ---: | --- |
-| BucketTests | 70 | [Bucket](../src/commonTest/kotlin/BucketTest.kt), [Observation](../src/commonTest/kotlin/ObservationTest.kt) and [Partitioned](../src/commonTest/kotlin/PartitionedTest.kt) cover replay, recovery, nullable values, explicit reset and per-key identity. Loading, edits and paging also use the focused suites below. |
+| BucketTests | 72 | [Bucket](../src/commonTest/kotlin/BucketTest.kt), [Observation](../src/commonTest/kotlin/ObservationTest.kt) and [Partitioned](../src/commonTest/kotlin/PartitionedTest.kt) cover replay, recovery, nullable values, explicit reset and per-key identity. Loading, edits and paging also use the focused suites below. |
 | BucketTypeTests | 15 | [Collection parity](../src/commonTest/kotlin/CollectionParityTest.kt) checks duplicate handling, position versus key, reindexing and replacement. [Consumer compilation](../tests/api) checks read-only, mutable, local, snapshot, paginated and partitioned declarations. |
 | LocalSourceTests | 32 | [Bucket](../src/commonTest/kotlin/BucketTest.kt), [Source ordering](../src/commonTest/kotlin/SourceOrderingTest.kt) and [Observation](../src/commonTest/kotlin/ObservationTest.kt) check canonical storage results, equal instances, explicit reads, invalidation and write consistency. |
 | FreshnessTests | 22 | [Load parity](../src/commonTest/kotlin/LoadParityTest.kt) and [Pagination](../src/commonTest/kotlin/PaginationTest.kt) use a controllable clock for unvalidated, fresh, expired and unlimited snapshots. Full commits renew validation. Edits and pages preserve it. |

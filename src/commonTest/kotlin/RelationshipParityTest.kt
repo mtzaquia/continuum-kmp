@@ -240,7 +240,7 @@ class RelationshipParityTest {
             root.reset()
             release.complete(Unit)
             next.await()
-            assertTrue(rows.latest.idle)
+            assertTrue(rows.snapshots.value.idle)
             assertEquals(1, calls)
         }
     }

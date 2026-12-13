@@ -70,7 +70,7 @@ fun <T> Input(source: UpdateSource<T>, loads: Boolean = true): Input<T> {
         is Composition<T> -> source.signal
         else -> null
     }
-    return Input({ signal?.value ?: Signal(source.latest) }, signal ?: source.snapshots) { session ->
+    return Input({ signal?.value ?: Signal(source.snapshots.value) }, signal ?: source.snapshots) { session ->
         if (loads) session.visit(source) {
             if (source is Composition<T>) source.load(session) else source.loadForComposition(session.policy)
         }
@@ -104,7 +104,7 @@ class Composition<T> private constructor(
 
     private fun recompute() = synchronized(lock) {
         val next = evaluate()
-        val reset = next.revision.reset != revision.reset || (!latest.idle && next.update.idle) ||
+        val reset = next.revision.reset != revision.reset || (!snapshots.value.idle && next.update.idle) ||
             previousIdle.indices.any { !previousIdle[it] && next.idleInputs[it] }
         previousIdle = next.idleInputs
         output.publish(next.update, reset, next.revision.refresh != revision.refresh, next.errors)

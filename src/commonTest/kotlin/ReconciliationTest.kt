@@ -29,35 +29,45 @@ class ReconciliationTest {
         }
     }
 
+    private fun failingRefresh(): RemoteSource<List<Int>, RemoteKind.Paginated> {
+        var loads = 0
+        return RemoteSource.initial(
+            first = { check(++loads == 1) { "refresh" }; Page(listOf(1), 2) },
+            next = { Page(listOf(it), null) },
+        )
+    }
+
     @Test fun explicitClearIsDistinctFromSkipAndDropsPageAndError() = scenario {
         val bucket = Bucket(
-            remote = RemoteSource.initial(first = { Page(listOf(1), 2) }) { error("page") },
+            remote = failingRefresh(),
             mutate = { clear: Boolean -> MutationPlan.remote({ clear }) { _, apply ->
                 if (apply) MutationApplication.Update(Unavailable) else MutationApplication.NoChange
             } },
         )
         bucket.load()
-        assertFails { bucket.loadNext() }
-        val original = bucket.latest
+        bucket.load(LoadPolicy.Remote)
+        assertNotNull(bucket.error)
+        val original = bucket.snapshots.value
         bucket.mutate(false)
-        assertEquals(original, bucket.latest)
+        assertEquals(original, bucket.snapshots.value)
         assertTrue(bucket.pagination.hasNextPage)
         bucket.mutate(true)
         assertFalse(bucket.pagination.hasNextPage)
-        assertTrue(bucket.latest.idle)
+        assertTrue(bucket.snapshots.value.idle)
         assertFailsWith<InitialPageNotLoaded> { bucket.loadNext() }
     }
 
-    @Test fun rejectedClearRestoresPageErrorAndAcknowledgedEdit() = scenario {
+    @Test fun rejectedClearRestoresSnapshotErrorAndAcknowledgedEdit() = scenario {
         val bucket = Bucket(
-            remote = RemoteSource.initial(first = { Page(listOf(1), 2) }) { error("page") },
+            remote = failingRefresh(),
             mutate = { clear: Boolean ->
                 if (clear) MutationPlan.update({ Unavailable }) { error("rejected") }
                 else MutationPlan.update({ Available(it + 7) }) { RemoteOutcome.Acknowledged }
             },
         )
         bucket.load()
-        val loadError = assertFails { bucket.loadNext() }
+        bucket.load(LoadPolicy.Remote)
+        val loadError = assertNotNull(bucket.error)
         bucket.mutate(false)
         assertFails { bucket.mutate(true) }
         assertSame(loadError, bucket.error)
@@ -213,7 +223,7 @@ class ReconciliationTest {
             if (loadFirst) { refreshing.complete(2); load.await() }
             endpoint.complete(10)
             edit.await()
-            if (!loadFirst) assertFailsWith<CancellationException> { load.await() }
+            if (!loadFirst) load.await()
             assertEquals(if (loadFirst) 12 else 11, bucket.value.get())
             assertNull(bucket.error)
         }
@@ -236,8 +246,8 @@ class ReconciliationTest {
                 if (reset) bucket.reset() else bucket.mutate(12)
                 bucket.load(LoadPolicy.Remote)
             } finally { reply.complete(1) }
-            assertFailsWith<CancellationException> { old.await() }
-            assertEquals(Update(Available(2)), bucket.latest)
+            old.await()
+            assertEquals(Update(Available(2)), bucket.snapshots.value)
         }
     }
 

@@ -12,6 +12,10 @@ private suspend fun invalid() {
     val text = LocalSource.memory("text")
     val indexed = Bucket(LocalSource.memory(IdentifiedList(listOf(1)) { it }))
 
+    val source: UpdateSource<Int> = local
+    source.latest // reject
+    local.latest // reject
+    Composition(Input(snapshot)) { it }.latest // reject
     local.load(LoadPolicy.Remote) // reject
     local.loadNext() // reject
     local.pagination // reject

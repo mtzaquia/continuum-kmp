@@ -32,9 +32,8 @@ enum class CompositionLoadPolicy { Automatic, Local, RemoteWhenAvailable }
 
 interface UpdateSource<out T> {
     val snapshots: StateFlow<Update<T>>
-    val latest get() = snapshots.value
-    val value get() = latest.value
-    val error get() = latest.error
+    val value get() = snapshots.value.value
+    val error get() = snapshots.value.error
     val isLoaded get() = value.isAvailable
     suspend fun loadForComposition(policy: CompositionLoadPolicy) {}
 }

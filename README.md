@@ -2,9 +2,9 @@
 
 Continuum shares a current snapshot between readers. A bucket can read local storage, refresh from a service, page through results and apply typed edits. Observers stay subscribed across load failures and resets.
 
-This is a Kotlin port of [Continuum 3.0.0-beta.3](https://github.com/mtzaquia/continuum/tree/v3.0.0-beta.3). The implementation and tests live in `commonMain` and `commonTest`. Gradle targets Android and Kotlin/Native for ARM64 iOS devices and simulators. Swift export and Swift packages are outside this project's current scope.
+This Kotlin port tracks [Continuum](https://github.com/mtzaquia/continuum). The implementation and tests live in `commonMain` and `commonTest`. Gradle targets Android and Kotlin/Native for ARM64 iOS devices and simulators. Swift export and Swift packages are outside this project's current scope.
 
-The [compatibility review](docs/parity.md) maps each Swift suite to the Kotlin tests and explains the differences in observation, lifetime and diagnostics.
+The [compatibility review](docs/parity.md) identifies the exact Swift revision, maps each Swift suite to the Kotlin tests and explains the differences in observation, lifetime and diagnostics.
 
 ## Start with a bucket
 
@@ -21,7 +21,7 @@ check(nickname.value == Availability.Unavailable)
 
 [Availability](src/commonMain/kotlin/Update.kt) distinguishes a successful nullable result from a missing snapshot. Calling `get()` on an unavailable value throws `UnavailableException`. A seed becomes the first value. Reset clears it permanently for that bucket.
 
-Read `bucket.latest` to capture the value and load error together. A failed refresh throws to its caller and keeps the previous value available with the error. A retry can replace either. To observe them together, collect `snapshots` in a separate coroutine.
+After `load()` returns, read `bucket.value` and `bucket.error`. A failed read, fetch or snapshot write sets `error` and keeps the last successful value available. The caller can retry with the appropriate load policy. Use `bucket.snapshots.value` to read both fields from one publication, or collect `snapshots` in a separate coroutine.
 
 ```kotlin
 val messages = Bucket(remote = RemoteSource.snapshot { listOf("hello") })
@@ -40,7 +40,7 @@ observer.cancel()
 ```
 
 - `snapshots` is a read-only `StateFlow<Update<T>>`. Each collector starts with the latest state, including idle. Equal updates are skipped and slow collectors can skip intermediate values.
-- `updates` mirrors beta.3 iteration. It skips initial idle and preserves a reset boundary before a replacement even if state changes coalesce. It buffers published updates for active collectors without a fixed limit. Cancel idle collectors to release their backlog.
+- `updates` mirrors Swift iteration. It skips initial idle and preserves a reset boundary before a replacement even if state changes coalesce. It buffers published updates for active collectors without a fixed limit. Cancel idle collectors to release their backlog.
 - `isLoading` and `loading` expose full snapshot progress separately. Paginated buckets also expose `pagination` and `paginationStates`.
 
 ## Choose capabilities
@@ -83,9 +83,9 @@ Import `kotlin.time.Duration.Companion.minutes` for the duration above.
 
 - Automatic loading reuses a fresh publication. An empty bucket checks storage first, then fetches on a miss or when validation is due. A stale published snapshot refreshes directly from remote. An interval of zero validates every automatic load. Omitting it disables time-based validation.
 - `LoadPolicy.Local` explicitly rereads the store. A hit can publish during a remote refresh and preserves a remote error. A miss clears the publication. A late read cannot overwrite a commit or page.
-- `LoadPolicy.Remote` skips the local read. Remote loads publish the value returned by the store. A write returning an unexpected availability throws `InconsistentStoredAvailability`.
+- `LoadPolicy.Remote` skips the local read. Remote loads publish the value returned by the store. A snapshot write returning an unexpected availability sets `error` to `InconsistentStoredAvailability`.
 
-[Loading](src/commonMain/kotlin/Loading.kt) coalesces overlapping reads of the same kind. A cancelled caller waits for shared work to settle and then reports cancellation. A forced refresh can supersede an in-flight page. Reserved writes finish before competing edits, resets or forced refreshes proceed. Avoid awaiting a queued operation on the same bucket from a source or mutation callback.
+[Loading](src/commonMain/kotlin/Loading.kt) coalesces overlapping reads of the same kind. Once a snapshot load has joined shared work, a cancelled caller waits for it to settle and returns normally. Its coroutine remains cancelled. Call `currentCoroutineContext().ensureActive()` before doing further work if needed. A superseded snapshot load also returns normally. A forced refresh can supersede an in-flight page. Reserved writes finish before competing edits, resets or forced refreshes proceed. Avoid awaiting a queued operation on the same bucket from a source or mutation callback.
 
 ## Pagination and indexed snapshots
 
@@ -107,7 +107,9 @@ check(posts.value.get()[0].title == "Published") // Position
 
 Repeated IDs retain their first position and take their latest value. Use `items.lookup(id)` or `bucket[id]` for availability-aware lookup, including nullable items. `items.byId(id)` is a nullable convenience.
 
-The first remote page establishes freshness. Later pages advance the cursor without renewing that interval. Before the first page, `loadNext()` throws `InitialPageNotLoaded`. After exhaustion it returns immediately. A failed page keeps its cursor for retry.
+The first remote page establishes freshness. Later pages advance the cursor without renewing that interval. `loadNext()` waits for an automatic initial load or a remote refresh, then checks the cursor. A failed initial load leaves no cursor, so the page caller gets `InitialPageNotLoaded`. A failed refresh leaves an existing cursor usable. After exhaustion, `loadNext()` returns immediately.
+
+Handle page fetch and write failures at the `loadNext()` call site. A failed page keeps its cursor for retry. Both failure and success leave the snapshot load error unchanged. Cancellation and supersession of a page throw `CancellationException`.
 
 For a nested list, specify the merge explicitly. This keeps sibling fields from the first page.
 
@@ -148,7 +150,8 @@ val summary = Composition(Input(posts), Input(suffix)) { items, label ->
     "${items.size} $label"
 }
 summary.load(CompositionLoadPolicy.RemoteWhenAvailable)
-println(summary.latest)
+println(summary.value)
+summary.error?.let { println("Could not load the summary") }
 summary.close()
 ```
 

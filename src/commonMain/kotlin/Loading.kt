@@ -3,7 +3,7 @@ package com.mtzaquia.continuum
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.withLock
 
-// Carry source failures as data so each waiter sees the exact error in the publication.
+// Only page callers receive the source exception. Keep its identity across shared waits.
 private typealias Load = Deferred<Result<Unit>>
 
 private class Read(var mayPublish: Boolean, val operation: String?) {
@@ -146,15 +146,22 @@ internal class Loading<T>(private val state: BucketState<T>) {
                     }
                 }
             }
-            result.map { Unit }
+            Result.success(Unit)
         }
         return read
+    }
+
+    private suspend fun publishFailure(error: Throwable, local: Boolean) {
+        if (error is Error) throw error
+        if (DIAGNOSTICS) state.failure("load", error)
+        val old = state.published
+        state.publish(old.copy(update = old.update.copy(error = error), localError = local))
     }
 
     private suspend fun publishRead(read: Read, result: Result<Availability<T>>) {
         val old = state.published
         val value = result.getOrElse {
-            state.publish(old.copy(update = old.update.copy(error = it), localError = true))
+            publishFailure(it, local = true)
             return
         }
         val validate = read.automatic && state.remote != null && (!value.isAvailable || stale())
@@ -233,7 +240,11 @@ internal class Loading<T>(private val state: BucketState<T>) {
                 }
                 val committed = store(response.value, base)
                 val checkpoint = Checkpoint(base?.checkpoint?.validated ?: state.clock.markNow(), response.next)
-                Published(Update(Availability.Available(committed)), checkpoint = checkpoint)
+                Published(
+                    Update(Availability.Available(committed), base?.update?.error),
+                    localError = base?.localError ?: false,
+                    checkpoint = checkpoint,
+                )
             }
             withContext(NonCancellable) {
                 state.gate.withLock {
@@ -245,8 +256,7 @@ internal class Loading<T>(private val state: BucketState<T>) {
                             state.publish(it, refresh = base == null)
                             state.log(if (current.page) "pagination" else "load") { "completed remote ${it.summary()}" }
                         }, onFailure = {
-                            val old = state.published
-                            state.publish(old.copy(update = old.update.copy(error = it), localError = false))
+                            if (!current.page) publishFailure(it, local = false)
                         })
                     } finally {
                         remote = null
@@ -255,7 +265,8 @@ internal class Loading<T>(private val state: BucketState<T>) {
                     }
                 }
             }
-            result.map { Unit }
+            // A waiting page rechecks the cursor after any snapshot outcome.
+            if (current.page) result.map { Unit } else Result.success(Unit)
         }
         return current.task
     }

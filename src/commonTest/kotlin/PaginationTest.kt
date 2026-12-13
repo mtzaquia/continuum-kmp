@@ -1,6 +1,8 @@
 package com.mtzaquia.continuum
 
 import com.mtzaquia.continuum.Availability.*
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.*
 import kotlin.test.*
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TestTimeSource
@@ -60,13 +62,130 @@ class PaginationTest {
         time += 6.seconds
         assertFails { bucket.loadNext() }
         assertTrue(bucket.pagination.hasNextPage)
-        assertNotNull(bucket.error)
+        assertNull(bucket.error)
         fail = false
         bucket.loadNext()
         assertNull(bucket.error)
         assertEquals(listOf(1, 7, 7), bucket.value.get())
         bucket.load()
         assertEquals(listOf(2), bucket.value.get())
+    }
+
+    @Test fun pageRechecksCursorAfterFailedInitialReadOrFetch() = scenario {
+        for (failLocally in listOf(true, false)) {
+            val entered = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
+            val problem = IllegalStateException("initial")
+            suspend fun failInitial(): Nothing {
+                entered.complete(Unit)
+                release.await()
+                throw problem
+            }
+            val bucket = Bucket(
+                local = PaginatedLocalSource.read<List<Int>>({
+                    if (failLocally) failInitial() else Unavailable
+                }) { fail("Unexpected write") },
+                remote = RemoteSource.initial<List<Int>, Int>(
+                    first = { assertFalse(failLocally); failInitial() },
+                    next = { fail("Unexpected page") },
+                ),
+            )
+            val initial = async { bucket.load() }
+            entered.await()
+            val page = async(start = CoroutineStart.UNDISPATCHED) {
+                assertFailsWith<InitialPageNotLoaded> { bucket.loadNext() }
+            }
+            assertFalse(page.isCompleted)
+            release.complete(Unit)
+            initial.await()
+            page.await()
+            assertSame(problem, bucket.error)
+            assertFalse(bucket.pagination.hasNextPage)
+        }
+    }
+
+    @Test fun pageWaitingForFailedRefreshCanUsePreviousCursor() = scenario {
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val problem = IllegalStateException("refresh")
+        var loads = 0
+        val bucket = Bucket(remote = RemoteSource.initial(first = {
+            if (++loads == 1) Page(listOf(1), 2) else {
+                entered.complete(Unit)
+                release.await()
+                throw problem
+            }
+        }) { Page(listOf(it), null) })
+        bucket.load()
+        val refresh = async { bucket.load(LoadPolicy.Remote) }
+        entered.await()
+        val page = async(start = CoroutineStart.UNDISPATCHED) { bucket.loadNext() }
+        assertFalse(page.isCompleted)
+        release.complete(Unit)
+        refresh.await()
+        page.await()
+        assertEquals(Update(Available(listOf(1, 2)), problem), bucket.snapshots.value)
+        assertFalse(bucket.pagination.hasNextPage)
+    }
+
+    @Test fun pageFailureAndRecoveryPreserveTheSnapshotFailure() = scenario {
+        val refreshError = IllegalStateException("refresh")
+        val pageError = IllegalStateException("page")
+        var loads = 0
+        var attempts = 0
+        val bucket = Bucket(remote = RemoteSource.initial(
+            first = { if (++loads == 2) throw refreshError else Page(listOf(1), 2) },
+            next = { if (++attempts == 1) throw pageError else Page(listOf(it), null) },
+        ))
+        bucket.load()
+        bucket.load(LoadPolicy.Remote)
+        val before = Update(Available(listOf(1)), refreshError)
+        val observed = mutableListOf<Update<List<Int>>>()
+        val watcher = launch(Dispatchers.Unconfined) { bucket.updates.collect { observed += it } }
+        Composition(Input(bucket)) { it.size }.use { count ->
+            val mapped = assertIs<CompositionError>(count.error)
+            assertSame(refreshError, mapped.errors.single())
+            assertSame(pageError, assertFails { bucket.loadNext() })
+            assertSame(mapped, count.error)
+            assertEquals(before, bucket.snapshots.value)
+            assertTrue(bucket.pagination.hasNextPage)
+            assertFalse(bucket.pagination.isLoadingNextPage)
+            bucket.loadNext()
+            count.snapshots.first { it.value == Available(2) }
+            assertSame(refreshError, assertIs<CompositionError>(count.error).errors.single())
+            watcher.cancelAndJoin()
+            assertEquals(listOf(before, Update(Available(listOf(1, 2)), refreshError)), observed)
+            bucket.load(LoadPolicy.Remote)
+            assertNull(bucket.error)
+            count.snapshots.first { it.error == null }
+        }
+    }
+
+    @Test fun pageWriteFailureAndRetryKeepLocalErrorUntilSuccessfulRead() = scenario {
+        var disk: Availability<List<Int>> = Unavailable
+        var failRead = true
+        var attempts = 0
+        val bucket = Bucket(
+            remote = RemoteSource.initial(first = { Page(listOf(1), 2) }) { Page(listOf(it), null) },
+            local = PaginatedLocalSource.read({ check(!failRead); disk }) { change ->
+                disk = if (change is LocalWrite.NextPage) {
+                    check(++attempts > 1) { "write" }
+                    Available(disk.get() + change.value)
+                } else change.payload
+                disk
+            },
+        )
+        bucket.load(LoadPolicy.Remote)
+        bucket.load(LoadPolicy.Local)
+        val problem = assertNotNull(bucket.error)
+        assertEquals("write", assertFails { bucket.loadNext() }.message)
+        assertSame(problem, bucket.error)
+        bucket.loadNext()
+        assertEquals(listOf(1, 2), bucket.value.get())
+        assertSame(problem, bucket.error)
+        failRead = false
+        bucket.load(LoadPolicy.Local)
+        assertNull(bucket.error)
     }
 
     @Test fun nestedPageMergePreservesSiblings() = scenario {

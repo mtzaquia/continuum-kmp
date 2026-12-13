@@ -73,7 +73,7 @@ class ObservationTest {
         val bucket = Bucket(remote = RemoteSource.snapshot<Int> { throw error }, local = LocalSource.memory(2))
         val active = async(start = CoroutineStart.UNDISPATCHED) { bucket.updates.take(3).toList() }
         bucket.reset()
-        assertFails { bucket.load() }
+        bucket.load()
         assertEquals(listOf(Update(Available(2)), Update(), Update(error = error)), active.await())
         assertSame(error, bucket.updates.first().error)
     }

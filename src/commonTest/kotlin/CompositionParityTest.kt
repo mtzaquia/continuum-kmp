@@ -83,17 +83,17 @@ class CompositionParityTest {
             val bucket = parts["a"]
             Composition(Input(bucket)) { it }.use { result ->
                 result.load(CompositionLoadPolicy.RemoteWhenAvailable)
-                val firstOutcome = result.latest
+                val firstOutcome = result.snapshots.value
                 val updates = async(start = CoroutineStart.UNDISPATCHED) { result.updates.take(3).toList() }
                 val retry = async { result.load(CompositionLoadPolicy.RemoteWhenAvailable) }
                 started.await()
-                assertEquals(firstOutcome, result.latest)
+                assertEquals(firstOutcome, result.snapshots.value)
                 assertEquals(seeded, result.isLoaded)
                 assertSame(first, bucket.error)
                 reply.complete(Unit)
                 retry.await()
                 if (retryFails) assertEquals("retry", result.error?.message)
-                else assertEquals(Update(Available(2)), result.latest)
+                else assertEquals(Update(Available(2)), result.snapshots.value)
                 bucket.reset()
                 val observed = updates.await()
                 assertEquals(firstOutcome, observed.first())
@@ -156,7 +156,7 @@ class CompositionParityTest {
                 assertEquals(6, results.first().value.get())
                 assertTrue(results[1].idle)
                 assertSame(problem, assertIs<CompositionError>(results.last().error).errors.single())
-                assertEquals(parent.latest, parent.updates.first())
+                assertEquals(parent.snapshots.value, parent.updates.first())
             }
         }
     }
@@ -185,7 +185,7 @@ class CompositionParityTest {
             required.snapshots.value = Update(Available(1))
             optional.snapshots.value = Update(Available(2))
             it.load()
-            assertEquals(Update(Available(3)), it.latest)
+            assertEquals(Update(Available(3)), it.snapshots.value)
         }
     }
 
@@ -246,7 +246,7 @@ class CompositionParityTest {
                 stopped.await()
                 assertFalse(parent.isLoading || child.isLoading)
                 assertEquals(1, calls)
-                assertEquals(Update(Available(4)), parent.latest)
+                assertEquals(Update(Available(4)), parent.snapshots.value)
             }
         }
     }

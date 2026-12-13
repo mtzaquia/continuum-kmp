@@ -9,6 +9,38 @@ import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TestTimeSource
 
 class LoadParityTest {
+    @Test fun cancelledCallerReturnsAfterSharedSnapshotWorkSettles() = scenario {
+        for (policy in listOf(LoadPolicy.Local, LoadPolicy.Remote, LoadPolicy.Automatic)) {
+            val entered = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Int>()
+            suspend fun waitForValue(): Int {
+                entered.complete(Unit)
+                return release.await()
+            }
+            val bucket = Bucket(
+                local = LocalSource.read({ Available(waitForValue()) }) { it },
+                remote = RemoteSource.snapshot(Duration.ZERO) {
+                    if (policy == LoadPolicy.Remote) waitForValue() else 8
+                },
+            )
+            var returned = false
+            val caller = launch {
+                bucket.load(policy)
+                returned = true
+            }
+            entered.await()
+            caller.cancel()
+            assertFalse(caller.isCompleted)
+            release.complete(7)
+            caller.join()
+            assertTrue(returned)
+            assertTrue(caller.isCancelled)
+            assertEquals(if (policy == LoadPolicy.Automatic) 8 else 7, bucket.value.get())
+            assertFalse(bucket.isLoading)
+            assertNull(bucket.error)
+        }
+    }
+
     @Test fun cachedValidationIsOneLoadingIntervalIncludingPublication() = scenario {
         for (miss in listOf(false, true)) {
             val reply = CompletableDeferred<Int>()
@@ -39,7 +71,7 @@ class LoadParityTest {
             remote = RemoteSource.snapshot(Duration.ZERO) { check(++requests != 1); requests },
             local = LocalSource.read({ reads++; Available(0) }) { it },
         )
-        assertFails { bucket.load() }
+        bucket.load()
         assertEquals(0, bucket.value.get())
         assertNotNull(bucket.error)
         bucket.load()
@@ -54,12 +86,13 @@ class LoadParityTest {
         val bucket = Bucket(LocalSource.read({ Available(checkNotNull(disk)) }) { it })
         bucket.load()
         disk = null
-        val error = assertFails { bucket.load(LoadPolicy.Local) }
+        bucket.load(LoadPolicy.Local)
+        val error = assertNotNull(bucket.error)
         disk = 2
         bucket.load()
-        assertEquals(Update(Available(1), error), bucket.latest)
+        assertEquals(Update(Available(1), error), bucket.snapshots.value)
         bucket.load(LoadPolicy.Local)
-        assertEquals(Update(Available(2)), bucket.latest)
+        assertEquals(Update(Available(2)), bucket.snapshots.value)
     }
 
     @Test fun validationClockStartsAfterCommitAndFailedRefreshDoesNotRenewIt() = scenario {
@@ -78,13 +111,13 @@ class LoadParityTest {
         finish.complete(Unit)
         first.await()
         time += 9.seconds
-        assertFails { bucket.load(LoadPolicy.Remote) }
+        bucket.load(LoadPolicy.Remote)
         bucket.load()
         assertEquals(2, calls)
         assertNotNull(bucket.error)
         time += 1.seconds
         bucket.load()
-        assertEquals(Update(Available(3)), bucket.latest)
+        assertEquals(Update(Available(3)), bucket.snapshots.value)
     }
 
     @Test fun localHitPreservesCursorAndMissClearsValidation() = scenario {
@@ -121,11 +154,11 @@ class LoadParityTest {
                     ),
                     local = PaginatedLocalSource.list(seed),
                 )
-                if (fail) assertFails { bucket.load(LoadPolicy.Remote) }
-                val before = bucket.latest
+                if (fail) bucket.load(LoadPolicy.Remote)
+                val before = bucket.snapshots.value
                 assertFailsWith<InitialPageNotLoaded> { bucket.loadNext() }
                 assertEquals(seed, bucket.value)
-                assertEquals(before, bucket.latest)
+                assertEquals(before, bucket.snapshots.value)
                 assertEquals(fail, bucket.error != null)
             }
         }
@@ -174,7 +207,7 @@ class LoadParityTest {
                 page.await().getOrThrow()
                 assertEquals(listOf(1, 2), bucket.value.get())
             } else {
-                assertNotNull(bucket.error)
+                assertNull(bucket.error)
                 assertTrue(bucket.pagination.hasNextPage)
             }
         }
@@ -218,9 +251,9 @@ class LoadParityTest {
         network.await()
         val joined = async(start = CoroutineStart.UNDISPATCHED) { bucket.load() }
         try { bucket.reset() } finally { release.complete(Unit) }
-        for (task in listOf(read, refresh, joined)) assertFailsWith<CancellationException> { task.await() }
+        for (task in listOf(read, refresh, joined)) task.await()
         assertFalse(bucket.isLoading)
-        assertTrue(bucket.latest.idle)
+        assertTrue(bucket.snapshots.value.idle)
     }
 
     @Test fun partitionedStoresAndClocksAreIndependentEvenWithSharedSources() = scenario {

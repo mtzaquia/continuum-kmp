@@ -11,7 +11,10 @@ private data class Screen(val posts: List<Post>, val header: String)
 private suspend fun consumer(scope: CoroutineScope) {
     val local: Bucket<String?, Nothing, RemoteKind.None> = Bucket(LocalSource.memory(initialValue = null))
     local.load(LoadPolicy.Local)
-    val value: String? = local.value.get()
+    val source: UpdateSource<String?> = local
+    val value: String? = source.value.get()
+    val failure: Throwable? = source.error
+    val snapshot: Update<String?> = source.snapshots.value
     val nullable: Input<String?> = Input(local).optional()
     val single: Bucket<String?, Nothing, RemoteKind.Snapshot> = Bucket(remote = RemoteSource.snapshot { value })
     single.load(LoadPolicy.Remote)

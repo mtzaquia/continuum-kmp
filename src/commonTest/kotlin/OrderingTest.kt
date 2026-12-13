@@ -74,11 +74,12 @@ class OrderingTest {
             local = LocalSource.read({ reading.complete(Unit); release.await(); Unavailable }) { it },
             remote = RemoteSource.snapshot<Int> { calls++; error("offline") },
         )
-        val auto = async { runCatching { bucket.load() } }
+        val auto = async { bucket.load() }
         reading.await()
-        val error = assertFails { bucket.load(LoadPolicy.Remote) }
+        bucket.load(LoadPolicy.Remote)
+        val error = assertNotNull(bucket.error)
         release.complete(Unit)
-        assertSame(error, auto.await().exceptionOrNull())
+        auto.await()
         assertSame(error, bucket.error)
         assertEquals(1, calls)
     }
@@ -239,15 +240,19 @@ class OrderingTest {
     @Test fun overlappingResetsInheritErrorSnapshotAndCursor() = scenario {
         val reading = CompletableDeferred<Unit>()
         var reads = 0
+        var loads = 0
         val bucket = Bucket(
-            remote = RemoteSource.initial(first = { Page(listOf(1), 2) }, next = { error("page") }),
+            remote = RemoteSource.initial(
+                first = { check(++loads == 1) { "refresh" }; Page(listOf(1), 2) },
+                next = { Page(listOf(it), null) },
+            ),
             local = PaginatedLocalSource.read({
                 if (++reads == 1) { reading.complete(Unit); awaitCancellation() }
                 Available(listOf(1))
             }) { check(it !is LocalWrite.Clear); it.payload },
         )
         bucket.load(LoadPolicy.Remote)
-        assertFails { bucket.loadNext() }
+        bucket.load(LoadPolicy.Remote)
         val first = async { bucket.reset() }
         reading.await()
         assertFalse(bucket.isLoaded)
@@ -255,6 +260,6 @@ class OrderingTest {
         assertFailsWith<CancellationException> { first.await() }
         assertEquals(listOf(1), bucket.value.get())
         assertTrue(bucket.pagination.hasNextPage)
-        assertEquals("page", bucket.error?.message)
+        assertEquals("refresh", bucket.error?.message)
     }
 }

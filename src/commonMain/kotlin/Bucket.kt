@@ -53,24 +53,27 @@ class Bucket<T, Op, R : RemoteKind> internal constructor(
         }
     }
 
+    /** Wait for the shared snapshot load. Read [value] and [error] for the outcome. */
     suspend fun load() = request(LoadPolicy.Automatic)
-    internal suspend fun request(policy: LoadPolicy) = state.perform("load") { loads.load(policy) }
+
+    internal suspend fun request(policy: LoadPolicy) {
+        try {
+            state.perform("load") { loads.load(policy) }
+        } catch (_: CancellationException) {
+            // A cancelled waiter or superseded snapshot load has no result of its own.
+        }
+    }
+
     internal suspend fun requestPage() = state.perform("next-page") { loads.next() }
     suspend fun mutate(operation: Op): MutationResult = state.perform("mutate") { edits.run { plan(operation) } }
     suspend fun reset() = state.perform("reset") { edits.reset() }
 
-    override suspend fun loadForComposition(policy: CompositionLoadPolicy) {
-        try {
-            request(when (policy) {
-                CompositionLoadPolicy.Automatic -> LoadPolicy.Automatic
-                CompositionLoadPolicy.Local -> LoadPolicy.Local
-                CompositionLoadPolicy.RemoteWhenAvailable ->
-                    if (state.remote == null) LoadPolicy.Local else LoadPolicy.Remote
-            })
-        } catch (_: Exception) {
-            currentCoroutineContext().ensureActive() // Source failures are part of the update.
-        }
-    }
+    override suspend fun loadForComposition(policy: CompositionLoadPolicy) = request(when (policy) {
+        CompositionLoadPolicy.Automatic -> LoadPolicy.Automatic
+        CompositionLoadPolicy.Local -> LoadPolicy.Local
+        CompositionLoadPolicy.RemoteWhenAvailable ->
+            if (state.remote == null) LoadPolicy.Local else LoadPolicy.Remote
+    })
 
     override fun close() = state.scope.cancel()
 }

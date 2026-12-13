@@ -73,7 +73,7 @@ class BucketTest {
         var result: Result<String?> = Result.failure(IllegalStateException("initial"))
         val bucket = Bucket(remote = RemoteSource.snapshot { result.getOrThrow() })
         repeat(2) {
-            assertFailsWith<IllegalStateException> { bucket.load() }
+            bucket.load()
             assertEquals(Unavailable, bucket.value)
             assertSame(result.exceptionOrNull(), bucket.error)
             result = Result.failure(IllegalStateException("retry"))
@@ -82,12 +82,12 @@ class BucketTest {
         bucket.load()
         assertNull(bucket.error)
         result = Result.failure(IllegalStateException("offline"))
-        assertFails { bucket.load(LoadPolicy.Remote) }
+        bucket.load(LoadPolicy.Remote)
         assertEquals(Available(null), bucket.value)
         assertSame(result.exceptionOrNull(), bucket.error)
         result = Result.success("new")
         bucket.load(LoadPolicy.Remote)
-        assertEquals(Update(Available("new")), bucket.latest)
+        assertEquals(Update(Available("new")), bucket.snapshots.value)
     }
 
     @Test fun customStorageCommitsCanonicalValueAndReadsExplicitly() = scenario {
@@ -120,12 +120,12 @@ class BucketTest {
             local = LocalSource.read({ check(!failure); Available(7) }) { it },
             remote = RemoteSource.snapshot<Int> { fetched = true; error("offline") },
         )
-        assertFails { bucket.load() }
+        bucket.load()
         assertFalse(fetched)
         failure = false
         bucket.load()
         assertNull(bucket.error)
-        assertFails { bucket.load(LoadPolicy.Remote) }
+        bucket.load(LoadPolicy.Remote)
         bucket.load(LoadPolicy.Local)
         assertEquals("offline", bucket.error?.message)
         assertEquals(7, bucket.value.get())
@@ -170,7 +170,7 @@ class BucketTest {
             remote = RemoteSource.snapshot { 1 },
             local = LocalSource.read({ Unavailable }) { Unavailable },
         )
-        assertFailsWith<InconsistentStoredAvailability> { bucket.load() }
+        bucket.load()
         assertIs<InconsistentStoredAvailability>(bucket.error)
         assertFalse(bucket.isLoaded)
     }

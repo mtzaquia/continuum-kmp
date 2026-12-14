@@ -23,7 +23,8 @@ private suspend fun consumer(scope: CoroutineScope) {
         first = { Page(listOf(1), 2) },
         next = { Page(listOf(it), null) },
     ))
-    val localFeed: PaginatedSource<List<Int>> = query
+    val owner: PaginatedBucket<List<Int>, Nothing, LoadingKind.LocalPaginated> = query
+    val localFeed: PaginatedSource<List<Int>> = owner
     query.load(LoadPolicy.Local)
     localFeed.loadNext()
     val localPosts = Bucket(local = LocalPageSource.identified(
@@ -50,8 +51,14 @@ private suspend fun consumer(scope: CoroutineScope) {
     val selection: Availability<Post> = view[7]
     view.load()
     if (view.pagination.hasNextPage) view.loadNext()
-    val derived: Source<Int> = Composition(Input(readOnly)) { it.size }
-    derived.load()
+    Composition(Input(readOnly)) { it.size }.use { composition ->
+        val derived: Source<Int> = composition
+        derived.load()
+        val progress: StateFlow<Boolean> = derived.loading
+    }
+    val observed = Input(id = view, update = view.snapshots) { policy ->
+        if (policy == CompositionLoadPolicy.Automatic) view.load()
+    }
     val relation = Input(indexed).resolving(scope, Post::id) { it.toString() }
     Composition(relation, nullable) { pair, title -> pair.root.filter { it.title == title } }.close()
 

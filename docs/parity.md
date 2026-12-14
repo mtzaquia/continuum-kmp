@@ -1,11 +1,16 @@
 # Kotlin compatibility with Continuum
 
-The current reference is [Swift main at 0060f3a](https://github.com/mtzaquia/continuum/tree/0060f3a051e02a18aaac0514cbae6b2e62445643). The original review covered the public API, implementation, consumer guides and all 11 test suites in [3.0.0-beta.3](https://github.com/mtzaquia/continuum/tree/v3.0.0-beta.3).
+The current reference is the local Swift `main` revision `042a9ff08c7923c65ab3946d6d36b5a8c3cae691`. The original review covered the public API, implementation, consumer guides and all 11 test suites in [3.0.0-beta.3](https://github.com/mtzaquia/continuum/tree/v3.0.0-beta.3).
 
 ## Changes since beta.3
 
 - [1abcac5](https://github.com/mtzaquia/continuum/commit/1abcac591dbbf216360af8561c96992c389e0e0f) removed `latest` and separated snapshot and page failures. [Consumer checks](../tests/api) verify the API change. [Load tests](../src/commonTest/kotlin/LoadParityTest.kt) cover silent supersession and caller cancellation. [Pagination tests](../src/commonTest/kotlin/PaginationTest.kt) cover waiting pages, preserved load errors, composition updates and cursor retry.
 - [0060f3a](https://github.com/mtzaquia/continuum/commit/0060f3a051e02a18aaac0514cbae6b2e62445643) preserves the snapshot when a source cancels its request. The load tests check local reads, validation after a cache hit, remote fetches, writes and derived errors. The pagination tests verify that page cancellation still throws and leaves the cursor usable.
+- `edf2ea8` adds `Source` and `PaginatedSource`. [Composition tests](../src/commonTest/kotlin/CompositionTest.kt) cover indexed access through source interfaces, observable external updates, independent inputs and identity-based load sharing.
+- `fdbf3e7` separates reset from removal. [Source ordering tests](../src/commonTest/kotlin/SourceOrderingTest.kt) verify retained rows, available null, explicit removal and restoration of unconfirmed writes before reset.
+- `d6b0cf2` separates pagination from remote loading. [Consumer compilation](../tests/api) checks policies and page operations across four loading kinds, including partitions.
+- `b04e6f5` adds [local paging](../src/commonTest/kotlin/LocalPageTest.kt), including query restarts, retained cursors, edited windows, nested merges, invalidation and supersession.
+- `042a9ff` lets callers leave shared loads promptly. [Load tests](../src/commonTest/kotlin/LoadParityTest.kt) hold active work open while cancelling callers, including requests queued behind mutations, writes and the first page.
 
 ## Coverage by contract
 
@@ -13,12 +18,12 @@ The counts below refer to Swift test declarations. Kotlin groups related cases a
 
 | Swift suite | Count | Kotlin evidence |
 | --- | ---: | --- |
-| BucketTests | 75 | [Bucket](../src/commonTest/kotlin/BucketTest.kt), [Observation](../src/commonTest/kotlin/ObservationTest.kt) and [Partitioned](../src/commonTest/kotlin/PartitionedTest.kt) cover replay, recovery, nullable values, explicit reset and per-key identity. Loading, edits and paging also use the focused suites below. |
-| BucketTypeTests | 15 | [Collection parity](../src/commonTest/kotlin/CollectionParityTest.kt) checks duplicate handling, position versus key, reindexing and replacement. [Consumer compilation](../tests/api) checks read-only, mutable, local, snapshot, paginated and partitioned declarations. |
-| LocalSourceTests | 32 | [Bucket](../src/commonTest/kotlin/BucketTest.kt), [Source ordering](../src/commonTest/kotlin/SourceOrderingTest.kt) and [Observation](../src/commonTest/kotlin/ObservationTest.kt) check canonical storage results, equal instances, explicit reads, invalidation and write consistency. |
+| BucketTests | 80 | [Bucket](../src/commonTest/kotlin/BucketTest.kt), [Observation](../src/commonTest/kotlin/ObservationTest.kt) and [Partitioned](../src/commonTest/kotlin/PartitionedTest.kt) cover replay, recovery, nullable values, explicit reset and per-key identity. Loading, edits and paging also use the focused suites below. |
+| BucketTypeTests | 16 | [Collection parity](../src/commonTest/kotlin/CollectionParityTest.kt) checks duplicate handling, position versus key, reindexing and replacement. [Consumer compilation](../tests/api) checks read-only, mutable, local, snapshot, paginated and partitioned declarations. |
+| LocalSourceTests | 34 | [Bucket](../src/commonTest/kotlin/BucketTest.kt), [Source ordering](../src/commonTest/kotlin/SourceOrderingTest.kt) and [Observation](../src/commonTest/kotlin/ObservationTest.kt) check canonical storage results, equal instances, explicit reads, invalidation and write consistency. |
 | FreshnessTests | 22 | [Load parity](../src/commonTest/kotlin/LoadParityTest.kt) and [Pagination](../src/commonTest/kotlin/PaginationTest.kt) use a controllable clock for unvalidated, fresh, expired and unlimited snapshots. Full commits renew validation. Edits and pages preserve it. |
 | MutationTests | 18 | [Mutation](../src/commonTest/kotlin/MutationTest.kt) and [Reconciliation](../src/commonTest/kotlin/ReconciliationTest.kt) cover typed plans, acknowledgment, server replacements, rollback, persistence failure and retry before page merge. |
-| OperationOrderingTests | 23 | [Ordering](../src/commonTest/kotlin/OrderingTest.kt), [Source ordering](../src/commonTest/kotlin/SourceOrderingTest.kt) and [Reconciliation](../src/commonTest/kotlin/ReconciliationTest.kt) suspend reads, endpoints and writes to check sharing, supersession, queued work, reset and cancellation. |
+| OperationOrderingTests | 27 | [Ordering](../src/commonTest/kotlin/OrderingTest.kt), [Source ordering](../src/commonTest/kotlin/SourceOrderingTest.kt) and [Reconciliation](../src/commonTest/kotlin/ReconciliationTest.kt) suspend reads, endpoints and writes to check sharing, supersession, queued work, reset and cancellation. |
 | CompositionTests | 54 | [Composition](../src/commonTest/kotlin/CompositionTest.kt) and [Composition parity](../src/commonTest/kotlin/CompositionParityTest.kt) cover declared dependencies, required and optional inputs, mapped errors, retries, nested resets, shared loads and cancellation. |
 | RelationshipInputTests | 16 | [Relationship parity](../src/commonTest/kotlin/RelationshipParityTest.kt) checks deduplication, parallel lookup, ordered failures, page changes, retry ownership, root refresh and eviction. |
 | ObservationLifetimeTests | 5 | [Observation](../src/commonTest/kotlin/ObservationTest.kt) checks slow and late collectors. The [JVM lifetime probe](../tests/api/Lifetime.kt) checks release of a replaced seed and a cancelled collector's buffer while the bucket stays alive. |
@@ -26,6 +31,9 @@ The counts below refer to Swift test declarations. Kotlin groups related cases a
 | IsolationTests | 1 | [Partitioned](../src/commonTest/kotlin/PartitionedTest.kt) and [Source ordering](../src/commonTest/kotlin/SourceOrderingTest.kt) exercise shared values and operations from background workers. Kotlin has no Swift actor isolation requirement. |
 
 ## Kotlin-specific choices
+
+- Paginated factories return a `PaginatedBucket` subtype implementing `PaginatedSource`. Kotlin cannot conditionally implement that interface on a generic `Bucket`. Keep the inferred type or expose `PaginatedSource<T>` directly. A declaration widened to `Bucket<T, Op, LoadingKind.RemotePaginated>` still has paging extensions but loses the interface conformance at compile time.
+- Use `LocalPageSource.initial` for lists, `LocalPageSource.identified` for indexed rows and `initial(append = ...)` for a custom merge. Separate names preserve the ID type without relying on overload selection between list and identified list lambdas.
 
 - `snapshots` provides conflated current state, including idle. `updates` buffers published changes for active collectors, skips initial idle and delivers required reset boundaries. Equal updates are suppressed. A Swift Observation invalidation that reports exactly the same state has no equivalent event on a Kotlin `StateFlow`.
 - Composition observes explicit sources. Pass `Input(stateFlow)` for a changing preference, select conditional inputs using Kotlin expressions and use `zip` for more than three inputs. Kotlin has no implicit dependency tracking inside arbitrary getters. A composition checks multi-input samples before transforming them. Independent sources do not form a transaction.

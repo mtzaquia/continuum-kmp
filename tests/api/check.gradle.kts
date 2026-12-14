@@ -6,7 +6,7 @@ fun capabilityMatrix() = buildString {
     appendLine("import com.mtzaquia.continuum.*")
     val shapes = listOf("String", "List<String>", "IdentifiedList<Int, String>")
     for ((index, type) in shapes.withIndex()) {
-        for (kind in listOf("Local", "Remote", "RemotePaginated")) {
+        for (kind in listOf("Local", "LocalPaginated", "Remote", "RemotePaginated")) {
             for (op in listOf("Nothing", "String")) {
                 val bucket = "Bucket<$type, $op, LoadingKind.$kind>"
                 appendLine("private suspend fun check$index$kind$op(direct: $bucket, byKey: Partitioned<Int, $bucket>) {")

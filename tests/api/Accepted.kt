@@ -19,6 +19,19 @@ private suspend fun consumer(scope: CoroutineScope) {
     val single: Bucket<String?, Nothing, LoadingKind.Remote> = Bucket(remote = RemoteSource.snapshot { value })
     single.load(LoadPolicy.Remote)
 
+    val query = Bucket(local = LocalPageSource.initial(
+        first = { Page(listOf(1), 2) },
+        next = { Page(listOf(it), null) },
+    ))
+    val localFeed: PaginatedSource<List<Int>> = query
+    query.load(LoadPolicy.Local)
+    localFeed.loadNext()
+    val localPosts = Bucket(local = LocalPageSource.identified(
+        first = { Page(IdentifiedList(listOf(Post(7, "first")), Post::id), "cursor") },
+        next = { Page(IdentifiedList(listOf(Post(8, it)), Post::id), null) },
+    )) { op: Rename -> MutationPlan.updateItem(op.key) { it.copy(title = op.title) } }
+    val localPost: Availability<Post> = localPosts[7]
+    localPosts.mutate(Rename(7, "new"))
     val pages = RemoteSource.initial(
         first = { Page(IdentifiedList(listOf(Post(7, "a")), Post::id), "cursor") },
         next = { Page(IdentifiedList(listOf(Post(7, it)), Post::id), null) },

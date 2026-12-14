@@ -11,6 +11,15 @@ fun <T, Op> Bucket(
     mutate: (Op) -> MutationPlan<T>,
 ) = Bucket<T, Op, LoadingKind.Local>(name, local, null, mutate)
 
+fun <T> Bucket(local: LocalPageSource<T>, name: String = "Bucket") =
+    PaginatedBucket<T, Nothing, LoadingKind.LocalPaginated>(name, local.local, null) { it }
+
+fun <T, Op> Bucket(
+    local: LocalPageSource<T>,
+    name: String = "Bucket",
+    mutate: (Op) -> MutationPlan<T>,
+) = PaginatedBucket<T, Op, LoadingKind.LocalPaginated>(name, local.local, null, mutate)
+
 fun <T> Bucket(
     remote: RemoteSource<T, LoadingKind.Remote>,
     local: LocalSource<T> = LocalSource.memory(),

@@ -6,7 +6,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlin.time.TimeSource
 
-class InitialPageNotLoaded(name: String) : IllegalStateException("Initial remote page missing for $name")
+class InitialPageNotLoaded(name: String) : IllegalStateException("Initial page missing for $name")
 class InconsistentStoredAvailability(name: String) : IllegalStateException("Unexpected stored availability for $name")
 
 /** One shared snapshot. Op is Nothing for read-only buckets. R determines load policies and paging. */
@@ -33,7 +33,7 @@ open class Bucket<T, Op, R : LoadingKind> internal constructor(
     init {
         Continuum.emit(trace = true) {
             "[lifecycle] configured ${state.identity} local=1 writable=1 remote=${remote != null} " +
-                "paginated=${remote?.kind == LoadingKind.RemotePaginated} invalidations=${if (local.invalidations == null) 0 else 1} " +
+                "paginated=${state.localPages || remote?.kind == LoadingKind.RemotePaginated} invalidations=${if (local.invalidations == null) 0 else 1} " +
                 "stale-after=${remote?.staleAfter.secondsText()}"
         }
         local.invalidations?.let { events ->
@@ -113,6 +113,8 @@ internal class BucketState<T>(
     // Keep storage behavior, not the configuration that owns the original seed.
     val store = local.store
     val append = local.append
+    val fetch = remote?.fetch ?: local.query
+    val localPages = local.query != null
     var published = Published(Update(local.initial))
         private set
     val publication = Publication(published.update)

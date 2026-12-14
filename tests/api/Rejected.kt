@@ -8,6 +8,11 @@ private suspend fun invalid() {
     val remote = RemoteSource.initial(first = { Page(1, "key") }, next = { Page(2, null) })
     val pages = RemoteSource.initial(first = { Page(listOf(1), 1) }, next = { Page(listOf(it), null) })
     val paged = Bucket(pages)
+    val query = LocalPageSource.initial(first = { Page(listOf(1), 2) }) { Page(listOf(it), null) }
+    Bucket(local = query, remote = pages) // reject
+    Bucket(local = query, remote = RemoteSource.snapshot { listOf(1) }) // reject
+    Bucket(local = query).load(LoadPolicy.Remote) // reject
+    Bucket(local = query).mutate(1) // reject
     val mutable = Bucket(LocalSource.memory(3)) { add: Int -> MutationPlan.update { Availability.Available(it + add) } }
     val text = LocalSource.memory("text")
     val indexed = Bucket(LocalSource.memory(IdentifiedList(listOf(1)) { it }))

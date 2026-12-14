@@ -52,6 +52,7 @@ Use `Source<T>` for a view that can read, observe and load either a bucket or a 
 | Source | Inferred loading kind | Available operations |
 | --- | --- | --- |
 | Local only | `LoadingKind.Local` | `load()`, automatic and local policies, `reset()` |
+| `LocalPageSource.initial` or `identified` | `LoadingKind.LocalPaginated` | Local policies plus `loadNext()` and pagination state |
 | `RemoteSource.snapshot` | `LoadingKind.Remote` | Also `load(LoadPolicy.Remote)` |
 | `RemoteSource.initial` | `LoadingKind.RemotePaginated` | Also `loadNext()` and pagination state |
 
@@ -99,6 +100,22 @@ If a snapshot source throws `CancellationException` during a read, fetch or writ
 A forced refresh can supersede an in-flight page. Reserved writes finish before competing edits, resets or forced refreshes proceed. Avoid awaiting a queued operation on the same bucket from a source or mutation callback.
 
 ## Pagination and indexed snapshots
+
+A local query can supply pages directly. Each query returns a `Page<List<Message>, Cursor>` with a null next cursor at exhaustion.
+
+```kotlin
+val messages = Bucket(local = LocalPageSource.initial(
+    first = { database.messages(limit = 50) },
+    next = { cursor -> database.messages(before = cursor, limit = 50) },
+))
+messages.load()
+messages.loadNext()
+messages.load(LoadPolicy.Local) // Restart at page one
+```
+
+Automatic loads reuse the accumulated rows. Both explicit local loads and `CompositionLoadPolicy.RemoteWhenAvailable` restart the query. A failed restart preserves the rows and cursor. Reset and invalidation discard both in memory. Persist edits explicitly in a mutation handler if they should change the database. Use `LocalPageSource.identified` to merge by ID, or pass `append` to `initial` for nested collections.
+
+A local query and a remote fetch cannot both own a cursor. When a remote feed owns the cursor, use `PaginatedLocalSource` to cache its pages.
 
 Use a regular `List` to retain duplicates or an [IdentifiedList](src/commonMain/kotlin/IdentifiedList.kt) for stable IDs. Read-only buckets can infer indexed pages inline. For a mutable bucket, declaring the remote separately lets Kotlin infer the exact type before it checks the mutation handler.
 

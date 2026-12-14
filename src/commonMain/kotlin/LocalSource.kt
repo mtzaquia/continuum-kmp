@@ -26,6 +26,7 @@ class LocalSource<T> internal constructor(
     internal val invalidations: Flow<*>? = null,
     internal val store: Store<T>? = null,
     internal val append: ((T, T) -> T)? = null,
+    internal val query: Fetch<T>? = null,
 ) {
     companion object {
         fun <T> memory(): LocalSource<T> = LocalSource()
@@ -70,5 +71,34 @@ class PaginatedLocalSource<T> private constructor(internal val local: LocalSourc
             initial: Availability<IdentifiedList<ID, E>> = Availability.Unavailable,
             invalidations: Flow<*>? = null,
         ) = memory(initial, invalidations) { current, page -> current.appending(page) }
+    }
+}
+
+/** A local query owns the cursor. Only the accumulated snapshot lives in the bucket. */
+class LocalPageSource<T> private constructor(internal val local: LocalSource<T>) {
+    companion object {
+        /** Append list pages in query order, retaining duplicates. */
+        fun <E, C : Any> initial(
+            invalidations: Flow<*>? = null,
+            first: suspend () -> Page<List<E>, C>,
+            next: suspend (C) -> Page<List<E>, C>,
+        ) = initial(invalidations, { a, b -> a + b }, first, next)
+
+        /** Merge repeated IDs in place using the first page's selector. */
+        fun <ID, E, C : Any> identified(
+            invalidations: Flow<*>? = null,
+            first: suspend () -> Page<IdentifiedList<ID, E>, C>,
+            next: suspend (C) -> Page<IdentifiedList<ID, E>, C>,
+        ) = initial(invalidations, { a, b -> a.appending(b) }, first, next)
+
+        /** Supply the merge for a nested collection or custom snapshot. */
+        fun <T, C : Any> initial(
+            invalidations: Flow<*>? = null,
+            append: (T, T) -> T,
+            first: suspend () -> Page<T, C>,
+            next: suspend (C) -> Page<T, C>,
+        ): LocalPageSource<T> = LocalPageSource(
+            LocalSource(invalidations = invalidations, append = append, query = pageFetch(first, next))
+        )
     }
 }

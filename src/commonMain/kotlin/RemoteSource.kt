@@ -10,6 +10,7 @@ sealed interface LoadingKind {
     sealed interface Paginated : LoadingKind
 
     data object Local : LocalOnly
+    data object LocalPaginated : LocalOnly, Paginated
     data object Remote : WithRemote
     data object RemotePaginated : WithRemote, Paginated
 }
@@ -43,12 +44,17 @@ class RemoteSource<T, R : LoadingKind.WithRemote> private constructor(
             staleAfter: Duration? = null,
             first: suspend () -> Page<T, C>,
             next: suspend (C) -> Page<T, C>,
-        ): RemoteSource<T, LoadingKind.RemotePaginated> {
-            fun response(page: Page<T, C>): Response<T> {
-                val cursor = page.next
-                return Response(page.value, if (cursor == null) null else suspend { response(next(cursor)) })
-            }
-            return RemoteSource(LoadingKind.RemotePaginated, staleAfter) { response(first()) }
-        }
+        ) = RemoteSource(LoadingKind.RemotePaginated, staleAfter, pageFetch(first, next))
     }
+}
+
+internal fun <T, C : Any> pageFetch(
+    first: suspend () -> Page<T, C>,
+    next: suspend (C) -> Page<T, C>,
+): Fetch<T> {
+    fun response(page: Page<T, C>): Response<T> {
+        val cursor = page.next
+        return Response(page.value, if (cursor == null) null else suspend { response(next(cursor)) })
+    }
+    return { response(first()) }
 }

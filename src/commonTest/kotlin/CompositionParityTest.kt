@@ -193,10 +193,10 @@ class CompositionParityTest {
         for (policy in CompositionLoadPolicy.entries) {
             var calls = 0
             val parts = Partitioned { key: String ->
-                Bucket(local = LocalSource.read({ Available("local$key") }) { it },
+                Bucket(local = LocalSource.read({ Available("local$key") }) { it.payload },
                     remote = RemoteSource.snapshot { calls++; "remote$key" })
             }
-            val local = Bucket(LocalSource.read({ Available(1) }) { it })
+            val local = Bucket(LocalSource.read({ Available(1) }) { it.payload })
             val bucket = parts["a"]
             Composition(Input(bucket)) { it }.use { child ->
                 Composition(Input(local), Input(bucket).optional(), Input(child)) { a, b, c -> "$a/$b/$c" }.use {

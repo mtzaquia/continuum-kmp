@@ -63,7 +63,7 @@ class CollectionParityTest {
     }
 
     @Test fun paginatedStoreReceivesEachWriteKindAndOwnsMergedValues() = scenario {
-        val changes = mutableListOf<LocalWrite<List<Int>>>()
+        val changes = mutableListOf<PaginatedLocalWrite<List<Int>>>()
         var disk: Availability<List<Int>> = Unavailable
         val remote = RemoteSource.initial(first = { Page(listOf(1), 2) }) { Page(listOf(it), null) }
         val bucket = Bucket(
@@ -71,8 +71,8 @@ class CollectionParityTest {
             local = PaginatedLocalSource.read({ disk }) { change ->
                 changes += change
                 disk = when (change) {
-                    is LocalWrite.InitialPage -> Available(change.value + 10)
-                    is LocalWrite.NextPage -> Available(disk.get() + change.value + 20)
+                    is PaginatedLocalWrite.InitialPage -> Available(change.value + 10)
+                    is PaginatedLocalWrite.NextPage -> Available(disk.get() + change.value + 20)
                     else -> change.payload
                 }
                 disk
@@ -85,9 +85,9 @@ class CollectionParityTest {
         assertEquals(listOf(1, 10, 2, 20), bucket.value.get())
         bucket.mutate(3)
         bucket.reset()
-        assertEquals(listOf<LocalWrite<List<Int>>>(
-            LocalWrite.InitialPage(listOf(1)), LocalWrite.NextPage(listOf(2)),
-            LocalWrite.Replace(listOf(1, 10, 2, 20, 3)), LocalWrite.Clear,
+        assertEquals(listOf<PaginatedLocalWrite<List<Int>>>(
+            PaginatedLocalWrite.InitialPage(listOf(1)), PaginatedLocalWrite.NextPage(listOf(2)),
+            PaginatedLocalWrite.Replace(Available(listOf(1, 10, 2, 20, 3))), PaginatedLocalWrite.Reset,
         ), changes)
         assertEquals(Unavailable, disk)
     }

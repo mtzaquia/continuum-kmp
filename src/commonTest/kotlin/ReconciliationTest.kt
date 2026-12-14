@@ -81,8 +81,8 @@ class ReconciliationTest {
         var disk = items(Item(1, "one"), Item(2, "two"))
         val bucket = Bucket(
             local = LocalSource.read({ Available(disk) }) { proposal ->
-                val first = proposal.get().first()
-                disk = if (first.label == "temporary") items(first) else proposal.get()
+                val first = proposal.payload.get().first()
+                disk = if (first.label == "temporary") items(first) else proposal.payload.get()
                 Available(disk)
             },
             mutate = { id: Int -> MutationPlan.updateItem(id, { it.copy(id = 3, label = "temporary") }) {
@@ -101,7 +101,7 @@ class ReconciliationTest {
         var disk: Availability<Int> = Available(1)
         var reject = false
         val bucket = Bucket(
-            local = LocalSource.read({ disk }) { check(!reject); disk = it; it },
+            local = LocalSource.read({ disk }) { check(!reject); disk = it.payload; it.payload },
             mutate = { op: String -> when (op) {
                 "confirm" -> MutationPlan.update({ Available(2) }) {
                     reject = true
@@ -134,11 +134,11 @@ class ReconciliationTest {
             val bucket = Bucket(
                 remote = RemoteSource.snapshot(Duration.ZERO) { 3 },
                 local = LocalSource.read({ disk }) {
-                    check(it.get() != 2)
+                    check(it.payload.get() != 2)
                     writing.complete(Unit)
                     release.await()
-                    disk = it
-                    it
+                    disk = it.payload
+                    it.payload
                 },
                 mutate = { op: Int -> MutationPlan.remote({ op }) { _, n -> MutationApplication.Update(Available(n)) } },
             )
@@ -161,10 +161,10 @@ class ReconciliationTest {
         var disk = 0
         val bucket = Bucket(
             local = LocalSource.read({ Available(disk) }) {
-                check(it.isAvailable)
+                check(it.payload.isAvailable)
                 writing.complete(Unit)
                 release.await()
-                disk = it.get().coerceAtMost(1)
+                disk = it.payload.get().coerceAtMost(1)
                 Available(disk)
             },
             mutate = { op: Int -> MutationPlan.remote({ op }) { _, n -> MutationApplication.Update(Available(n)) } },

@@ -11,8 +11,8 @@ class OrderingTest {
         val release = CompletableDeferred<Unit>()
         val bucket = Bucket(
             local = LocalSource.read({ disk }) { change ->
-                check(change.isAvailable) { "cannot clear" }
-                disk = change
+                check(change.payload.isAvailable) { "cannot clear" }
+                disk = change.payload
                 disk
             },
             mutate = { value: Int -> MutationPlan.update({ Available(value) }) {
@@ -42,11 +42,11 @@ class OrderingTest {
         val bucket = Bucket(
             remote = RemoteSource.initial(first = { Page(listOf(1), 2) }, next = { Page(listOf(it), null) }),
             local = PaginatedLocalSource.read({ disk }) { change ->
-                if (change is LocalWrite.Clear) {
+                if (change is PaginatedLocalWrite.Reset) {
                     clearing.complete(Unit)
                     withContext(NonCancellable) { release.await() }
                 }
-                disk = if (change is LocalWrite.NextPage) Available(disk.get() + change.value) else change.payload
+                disk = if (change is PaginatedLocalWrite.NextPage) Available(disk.get() + change.value) else change.payload
                 writes += disk
                 disk
             },
@@ -71,7 +71,7 @@ class OrderingTest {
         val release = CompletableDeferred<Unit>()
         var calls = 0
         val bucket = Bucket(
-            local = LocalSource.read({ reading.complete(Unit); release.await(); Unavailable }) { it },
+            local = LocalSource.read({ reading.complete(Unit); release.await(); Unavailable }) { it.payload },
             remote = RemoteSource.snapshot<Int> { calls++; error("offline") },
         )
         val auto = async { bucket.load() }
@@ -89,7 +89,7 @@ class OrderingTest {
         val release = CompletableDeferred<Unit>()
         val bucket = Bucket(
             remote = RemoteSource.snapshot { 5 },
-            local = LocalSource.read({ Unavailable }) { writing.complete(Unit); release.await(); it },
+            local = LocalSource.read({ Unavailable }) { writing.complete(Unit); release.await(); it.payload },
             mutate = { delta: Int -> MutationPlan.remote({ delta }) { old, amount ->
                 MutationApplication.Update(Available(old + amount))
             } },
@@ -130,7 +130,7 @@ class OrderingTest {
         val remote = CompletableDeferred<Int>()
         var reads = 0
         val bucket = Bucket(
-            local = LocalSource.read({ reads++; entered.complete(Unit); Available(disk.await()) }) { it },
+            local = LocalSource.read({ reads++; entered.complete(Unit); Available(disk.await()) }) { it.payload },
             remote = RemoteSource.snapshot(kotlin.time.Duration.ZERO) { remote.await() },
         )
         val local = async { bucket.load(LoadPolicy.Local) }
@@ -150,7 +150,7 @@ class OrderingTest {
         val entered = CompletableDeferred<Unit>()
         val remote = CompletableDeferred<Int>()
         val bucket = Bucket(
-            local = LocalSource.read({ Available(1) }) { it },
+            local = LocalSource.read({ Available(1) }) { it.payload },
             remote = RemoteSource.snapshot { entered.complete(Unit); remote.await() },
         )
         val load = async { bucket.load(LoadPolicy.Remote) }
@@ -168,7 +168,7 @@ class OrderingTest {
         val release = CompletableDeferred<Unit>()
         var requests = 0
         val bucket = Bucket(
-            local = LocalSource.read({ Unavailable }) { writing.complete(Unit); release.await(); it },
+            local = LocalSource.read({ Unavailable }) { writing.complete(Unit); release.await(); it.payload },
             remote = RemoteSource.snapshot { ++requests },
         )
         val first = async { bucket.load() }
@@ -192,7 +192,7 @@ class OrderingTest {
                 Page(listOf(it), it + 1)
             }),
             local = PaginatedLocalSource.read({ Unavailable }) {
-                if (it is LocalWrite.NextPage) { writing.complete(Unit); release.await() }
+                if (it is PaginatedLocalWrite.NextPage) { writing.complete(Unit); release.await() }
                 it.payload
             },
         )
@@ -249,7 +249,7 @@ class OrderingTest {
             local = PaginatedLocalSource.read({
                 if (++reads == 1) { reading.complete(Unit); awaitCancellation() }
                 Available(listOf(1))
-            }) { check(it !is LocalWrite.Clear); it.payload },
+            }) { check(it !is PaginatedLocalWrite.Reset); it.payload },
         )
         bucket.load(LoadPolicy.Remote)
         bucket.load(LoadPolicy.Remote)

@@ -12,7 +12,7 @@ class LoadParityTest {
     @Test fun cancelledLocalReadLeavesIdleWithoutRemoteFallback() = scenario {
         var fetches = 0
         val bucket = Bucket(
-            local = LocalSource.read<Int>({ throw CancellationException("read") }) { it },
+            local = LocalSource.read<Int>({ throw CancellationException("read") }) { it.payload },
             remote = RemoteSource.snapshot { ++fetches },
         )
         val updates = mutableListOf<Update<Int>>()
@@ -61,7 +61,7 @@ class LoadParityTest {
     @Test fun cancelledValidationLeavesTheCacheHitAvailableForRetry() = scenario {
         var requests = 0
         val bucket = Bucket(
-            local = LocalSource.read({ Available(1) }) { it },
+            local = LocalSource.read({ Available(1) }) { it.payload },
             remote = RemoteSource.snapshot(Duration.ZERO) {
                 if (++requests == 1) currentCoroutineContext().cancel()
                 2
@@ -82,7 +82,7 @@ class LoadParityTest {
                 return release.await()
             }
             val bucket = Bucket(
-                local = LocalSource.read({ Available(waitForValue()) }) { it },
+                local = LocalSource.read({ Available(waitForValue()) }) { it.payload },
                 remote = RemoteSource.snapshot(Duration.ZERO) {
                     if (policy == LoadPolicy.Remote) waitForValue() else 8
                 },
@@ -111,7 +111,7 @@ class LoadParityTest {
             val fetching = CompletableDeferred<Unit>()
             val bucket = Bucket(
                 remote = RemoteSource.snapshot(Duration.ZERO) { fetching.complete(Unit); reply.await() },
-                local = LocalSource.read({ if (miss) Unavailable else Available(1) }) { it },
+                local = LocalSource.read({ if (miss) Unavailable else Available(1) }) { it.payload },
             )
             val progress = mutableListOf<Pair<Boolean, Availability<Int>>>()
             val watcher = launch(Dispatchers.Unconfined) { bucket.loading.collect { progress += it to bucket.value } }
@@ -133,7 +133,7 @@ class LoadParityTest {
         var reads = 0
         val bucket = Bucket(
             remote = RemoteSource.snapshot(Duration.ZERO) { check(++requests != 1); requests },
-            local = LocalSource.read({ reads++; Available(0) }) { it },
+            local = LocalSource.read({ reads++; Available(0) }) { it.payload },
         )
         bucket.load()
         assertEquals(0, bucket.value.get())
@@ -147,7 +147,7 @@ class LoadParityTest {
 
     @Test fun failedLocalReadPreservesFreshValueAndRetryClearsOnlyLocalError() = scenario {
         var disk: Int? = 1
-        val bucket = Bucket(LocalSource.read({ Available(checkNotNull(disk)) }) { it })
+        val bucket = Bucket(LocalSource.read({ Available(checkNotNull(disk)) }) { it.payload })
         bucket.load()
         disk = null
         bucket.load(LoadPolicy.Local)
@@ -166,7 +166,7 @@ class LoadParityTest {
         var calls = 0
         val bucket = Bucket(
             remote = RemoteSource.snapshot(10.seconds) { check(++calls != 2); calls },
-            local = LocalSource.read({ Unavailable }) { writing.complete(Unit); finish.await(); it },
+            local = LocalSource.read({ Unavailable }) { writing.complete(Unit); finish.await(); it.payload },
         )
         bucket.clock = time
         val first = async { bucket.load() }
@@ -247,7 +247,7 @@ class LoadParityTest {
                     releaseRead.await()
                     Available(listOf(9))
                 }) { change ->
-                    disk = if (change is LocalWrite.NextPage) disk + change.value else change.payload.get()
+                    disk = if (change is PaginatedLocalWrite.NextPage) disk + change.value else change.payload.get()
                     Available(disk)
                 },
             )
@@ -307,7 +307,7 @@ class LoadParityTest {
         val release = CompletableDeferred<Unit>()
         val bucket = Bucket(
             remote = RemoteSource.snapshot { network.complete(Unit); withContext(NonCancellable) { release.await() }; 5 },
-            local = LocalSource.read({ if (local.complete(Unit)) awaitCancellation(); Available(1) }) { it },
+            local = LocalSource.read({ if (local.complete(Unit)) awaitCancellation(); Available(1) }) { it.payload },
         )
         val read = async { bucket.load(LoadPolicy.Local) }
         local.await()

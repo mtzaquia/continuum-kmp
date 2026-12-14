@@ -31,7 +31,7 @@ class BucketTest {
 
     @Test fun customStoreCanReturnPresentNullAndThenMiss() = scenario {
         var stored: Availability<Int?> = Available(null)
-        val bucket = Bucket(LocalSource.read({ stored }) { it })
+        val bucket = Bucket(LocalSource.read({ stored }) { it.payload })
         bucket.load()
         assertNull(bucket.value.get())
         stored = Unavailable
@@ -94,7 +94,7 @@ class BucketTest {
         var disk: Availability<String> = Available("cache")
         var reads = 0
         val local = LocalSource.read({ reads++; disk }) { change ->
-            change.map { it.uppercase() }.also { disk = it }
+            change.payload.map { it.uppercase() }.also { disk = it }
         }
         val bucket = Bucket(local = local, remote = RemoteSource.snapshot { "fresh" })
         bucket.load()
@@ -117,7 +117,7 @@ class BucketTest {
         var failure = true
         var fetched = false
         val bucket = Bucket(
-            local = LocalSource.read({ check(!failure); Available(7) }) { it },
+            local = LocalSource.read({ check(!failure); Available(7) }) { it.payload },
             remote = RemoteSource.snapshot<Int> { fetched = true; error("offline") },
         )
         bucket.load()
@@ -135,7 +135,7 @@ class BucketTest {
         val time = TestTimeSource()
         var calls = 0
         var reads = 0
-        val local = LocalSource.read({ reads++; Available(0) }) { it }
+        val local = LocalSource.read({ reads++; Available(0) }) { it.payload }
         val remote = RemoteSource.snapshot(10.seconds) { ++calls }
         val bucket = Bucket(remote, local)
         bucket.clock = time

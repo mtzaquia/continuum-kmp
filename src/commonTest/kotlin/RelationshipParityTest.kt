@@ -177,7 +177,7 @@ class RelationshipParityTest {
         val resolving = CompletableDeferred<Unit>()
         val root = Bucket(
             remote = RemoteSource.snapshot(Duration.ZERO) { reply.await() },
-            local = LocalSource.read({ Available(listOf(1)) }) { it },
+            local = LocalSource.read({ Available(listOf(1)) }) { it.payload },
         )
         val input = Input(root).resolving(owner, { it }) {
             if (it == 1) "one" else { resolving.complete(Unit); lookup.await() }

@@ -11,7 +11,7 @@ class MutationTest {
         var disk: Availability<Int> = Available(1)
         val writes = mutableListOf<Availability<Int>>()
         val bucket = Bucket(
-            local = LocalSource.read({ disk }) { writes += it; disk = it; it },
+            local = LocalSource.read({ disk }) { writes += it.payload; disk = it.payload; it.payload },
             remote = RemoteSource.snapshot<Int> { error("load failed") },
             mutate = { value: Int -> MutationPlan.update({ Available(value) }) { error("rejected") } },
         )
@@ -152,7 +152,7 @@ class MutationTest {
         val started = CompletableDeferred<Unit>()
         val bucket = Bucket(
             local = LocalSource.read({ disk }) { proposed ->
-                proposed.map { if (it == 2) 20 else it }.also { disk = it }
+                proposed.payload.map { if (it == 2) 20 else it }.also { disk = it }
             },
             mutate = { delta: Int -> MutationPlan.update({ Available(it + delta) }) {
                 if (delta == 4) {

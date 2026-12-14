@@ -75,7 +75,13 @@ internal class Mutations<T>(private val state: BucketState<T>, private val loads
                     state.beginCommit()
                     committing = true
                 }
-                state.write(LocalWrite.Clear)
+                // A retaining store must see the committed snapshot before reset.
+                if (previous.stored != null) {
+                    state.write(PaginatedLocalWrite.Replace(previous.stored))
+                    lane.rollback = previous.copy(stored = null)
+                    ensureActive()
+                }
+                state.write(PaginatedLocalWrite.Reset)
                 lane.rollback = previous.copy(stored = stored)
             }
             ensureActive()
@@ -107,7 +113,7 @@ internal class Mutations<T>(private val state: BucketState<T>, private val loads
         }
         if (stored != null) {
             try {
-                state.write(stored.write())
+                state.write(PaginatedLocalWrite.Replace(stored))
             } catch (failure: Exception) {
                 state.failure("rollback write", failure)
             } finally {
@@ -185,7 +191,7 @@ internal class Mutations<T>(private val state: BucketState<T>, private val loads
         private suspend fun persist(value: Availability<T>, prior: Availability<T>?) {
             var committed: Availability<T>? = null
             try {
-                committed = if (state.store == null) value else state.write(value.write())
+                committed = if (state.store == null) value else state.write(PaginatedLocalWrite.Replace(value))
             } finally {
                 withContext(NonCancellable) {
                     state.gate.withLock {

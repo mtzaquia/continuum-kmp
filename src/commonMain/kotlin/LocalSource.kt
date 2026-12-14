@@ -2,21 +2,23 @@ package com.mtzaquia.continuum
 
 import kotlinx.coroutines.flow.Flow
 
+/** Reset can retain the backing data. A replacement explicitly stores or removes it. */
 sealed class LocalWrite<out T>(val payload: Availability<T>) {
-    data class InitialPage<T>(val value: T) : LocalWrite<T>(Availability.Available(value))
-    data class NextPage<T>(val value: T) : LocalWrite<T>(Availability.Available(value))
-    data class Replace<T>(val value: T) : LocalWrite<T>(Availability.Available(value))
-    data object Clear : LocalWrite<Nothing>(Availability.Unavailable)
+    data class Replace<T>(val value: Availability<T>) : LocalWrite<T>(value)
+    data object Reset : LocalWrite<Nothing>(Availability.Unavailable)
 }
 
-internal fun <T> Availability<T>.write(): LocalWrite<T> = when (this) {
-    is Availability.Available -> LocalWrite.Replace(value)
-    Availability.Unavailable -> LocalWrite.Clear
+/** A page store returns the complete committed snapshot after merging a page. */
+sealed class PaginatedLocalWrite<out T>(val payload: Availability<T>) {
+    data class InitialPage<T>(val value: T) : PaginatedLocalWrite<T>(Availability.Available(value))
+    data class NextPage<T>(val value: T) : PaginatedLocalWrite<T>(Availability.Available(value))
+    data class Replace<T>(val value: Availability<T>) : PaginatedLocalWrite<T>(value)
+    data object Reset : PaginatedLocalWrite<Nothing>(Availability.Unavailable)
 }
 
 internal class Store<T>(
     val read: suspend () -> Availability<T>,
-    val write: suspend (LocalWrite<T>) -> Availability<T>,
+    val write: suspend (PaginatedLocalWrite<T>) -> Availability<T>,
 )
 
 class LocalSource<T> internal constructor(
@@ -36,8 +38,14 @@ class LocalSource<T> internal constructor(
 
         fun <T> read(
             read: suspend () -> Availability<T>,
-            write: suspend (Availability<T>) -> Availability<T>,
-        ): LocalSource<T> = LocalSource(store = Store(read) { write(it.payload) })
+            write: suspend (LocalWrite<T>) -> Availability<T>,
+        ): LocalSource<T> = LocalSource(store = Store(read) { request ->
+            when (request) {
+                is PaginatedLocalWrite.Replace -> write(LocalWrite.Replace(request.value))
+                PaginatedLocalWrite.Reset -> write(LocalWrite.Reset)
+                else -> error("Snapshot store cannot merge pages")
+            }
+        })
     }
 }
 
@@ -46,7 +54,7 @@ class PaginatedLocalSource<T> private constructor(internal val local: LocalSourc
     companion object {
         fun <T> read(
             read: suspend () -> Availability<T>,
-            write: suspend (LocalWrite<T>) -> Availability<T>,
+            write: suspend (PaginatedLocalWrite<T>) -> Availability<T>,
         ) = PaginatedLocalSource(LocalSource(store = Store(read, write)))
 
         fun <T> memory(

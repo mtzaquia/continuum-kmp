@@ -183,7 +183,7 @@ class PaginationTest {
         val bucket = Bucket(
             remote = RemoteSource.initial(first = { Page(listOf(1), 2) }) { Page(listOf(it), null) },
             local = PaginatedLocalSource.read({ check(!failRead); disk }) { change ->
-                disk = if (change is LocalWrite.NextPage) {
+                disk = if (change is PaginatedLocalWrite.NextPage) {
                     check(++attempts > 1) { "write" }
                     Available(disk.get() + change.value)
                 } else change.payload
@@ -218,7 +218,7 @@ class PaginationTest {
     }
 
     @Test fun unsavedConfirmationIsRetriedBeforeMergingIntoStorage() = scenario {
-        val writes = mutableListOf<LocalWrite<List<Int>>>()
+        val writes = mutableListOf<PaginatedLocalWrite<List<Int>>>()
         var disk: Availability<List<Int>> = Unavailable
         var rejectReplace = true
         var rejectPage = true
@@ -227,8 +227,8 @@ class PaginationTest {
             local = PaginatedLocalSource.read({ disk }) { change ->
                 writes += change
                 disk = when (change) {
-                    is LocalWrite.NextPage -> { check(!rejectPage); Available(disk.get() + change.value) }
-                    is LocalWrite.Replace -> { check(!rejectReplace); Available(change.value + 8) }
+                    is PaginatedLocalWrite.NextPage -> { check(!rejectPage); Available(disk.get() + change.value) }
+                    is PaginatedLocalWrite.Replace -> { check(!rejectReplace); Available(change.value.get() + 8) }
                     else -> change.payload
                 }
                 disk
@@ -242,7 +242,7 @@ class PaginationTest {
         bucket.load(LoadPolicy.Local)
         assertFails { bucket.loadNext() }
         assertEquals(Available(listOf(5)), bucket.value)
-        assertTrue(writes.last() is LocalWrite.Replace)
+        assertTrue(writes.last() is PaginatedLocalWrite.Replace)
         rejectReplace = false
         assertFails { bucket.loadNext() }
         assertEquals(Available(listOf(5, 8)), bucket.value)
@@ -250,7 +250,7 @@ class PaginationTest {
         bucket.loadNext()
         assertEquals(Available(listOf(5, 8, 2)), disk)
         assertEquals(disk, bucket.value)
-        assertIs<LocalWrite.InitialPage<*>>(writes.first())
-        assertEquals(3, writes.count { it is LocalWrite.Replace })
+        assertIs<PaginatedLocalWrite.InitialPage<*>>(writes.first())
+        assertEquals(3, writes.count { it is PaginatedLocalWrite.Replace })
     }
 }

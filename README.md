@@ -72,7 +72,12 @@ Every bucket owns one writable local source. The default uses the published valu
 ```kotlin
 val local = LocalSource.read(
     read = { database.readProfile() },       // Availability<Profile>
-    write = { database.commitProfile(it) },  // Availability<Profile>
+    write = { request ->
+        when (request) {
+            is LocalWrite.Replace -> database.commitProfile(request.value)
+            LocalWrite.Reset -> Availability.Unavailable // Keep database rows.
+        }
+    },
 )
 val profile = Bucket(
     local = local,
@@ -126,7 +131,7 @@ val storage = PaginatedLocalSource.memory<Feed> { current, page ->
 }
 ```
 
-Use `PaginatedLocalSource.read` for a custom page store. Its write callback handles `LocalWrite.InitialPage`, `NextPage`, `Replace` and `Clear`, returning the entire committed snapshot.
+Use `PaginatedLocalSource.read` for a custom page store. Handle `PaginatedLocalWrite.InitialPage`, `NextPage`, `Replace` and `Reset`, returning the entire committed snapshot. Both store kinds distinguish `Replace(Available(null))` from `Replace(Unavailable)` (explicit removal). A reset may retain or clear data and must return `Unavailable`. The bucket restores a persisted optimistic edit before sending reset.
 
 ## Typed mutations
 

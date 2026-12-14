@@ -6,6 +6,60 @@ import kotlinx.coroutines.flow.*
 import kotlin.test.*
 
 class SourceOrderingTest {
+    @Test fun retainingStoreDistinguishesResetExplicitRemovalAndPresentNull() = scenario {
+        var disk: Availability<Int?> = Available(1)
+        val bucket = Bucket(
+            local = LocalSource.read({ disk }) { change ->
+                when (change) {
+                    LocalWrite.Reset -> Unavailable
+                    is LocalWrite.Replace -> change.value.also { disk = it }
+                }
+            },
+            mutate = { value: Availability<Int?> -> MutationPlan.update { value } },
+        )
+        bucket.load()
+        bucket.mutate(Available(null))
+        assertEquals(Available(null), disk)
+        bucket.reset()
+        assertFalse(bucket.isLoaded)
+        bucket.load()
+        assertEquals(Available(null), bucket.value)
+        bucket.mutate(Unavailable)
+        assertEquals(Unavailable, disk)
+        bucket.load()
+        assertFalse(bucket.isLoaded)
+    }
+
+    @Test fun retainingResetUndoesAnUnconfirmedWriteBeforeResettingStorage() = scenario {
+        var disk: Availability<Int> = Available(1)
+        val writes = mutableListOf<LocalWrite<Int>>()
+        val entered = CompletableDeferred<Unit>()
+        val finish = CompletableDeferred<Unit>()
+        val bucket = Bucket(
+            local = LocalSource.read({ disk }) { request ->
+                writes += request
+                if (request is LocalWrite.Replace) disk = request.value
+                request.payload
+            },
+            mutate = { value: Int -> MutationPlan.update({ Available(value) }) {
+                entered.complete(Unit)
+                finish.await()
+                RemoteOutcome.Acknowledged
+            } },
+        )
+        bucket.load()
+        val edit = async { bucket.mutate(2) }
+        entered.await()
+        assertEquals(Available(2), disk)
+        try { bucket.reset() } finally { finish.complete(Unit) }
+        edit.await()
+        assertEquals(listOf<LocalWrite<Int>>(
+            LocalWrite.Replace(Available(2)), LocalWrite.Replace(Available(1)), LocalWrite.Reset,
+        ), writes)
+        bucket.load()
+        assertEquals(1, bucket.value.get())
+    }
+
     @Test fun reservedRefreshHidesAnOlderLocalResultAndFencesReset() = scenario {
         val reading = CompletableDeferred<Unit>()
         val releaseRead = CompletableDeferred<Unit>()
@@ -22,8 +76,8 @@ class SourceOrderingTest {
             }) {
                 writing.complete(Unit)
                 releaseWrite.await()
-                writes += it
-                disk = it
+                writes += it.payload
+                disk = it.payload
                 disk
             },
         )
@@ -58,9 +112,9 @@ class SourceOrderingTest {
         val bucket = Bucket(
             remote = RemoteSource.snapshot { 7 },
             local = LocalSource.read({ disk }) {
-                if (!it.isAvailable) { clearing.complete(Unit); release.await() }
-                disk = it
-                it
+                if (it is LocalWrite.Reset) { clearing.complete(Unit); release.await() }
+                disk = it.payload
+                it.payload
             },
         )
         bucket.load()
@@ -87,7 +141,7 @@ class SourceOrderingTest {
                     release.await()
                     key
                 },
-                local = LocalSource.read({ Unavailable }) { writes.update { it + 1 }; it },
+                local = LocalSource.read({ Unavailable }) { writes.update { it + 1 }; it.payload },
             )
         }
         val loads = List(16) { i ->
@@ -177,7 +231,7 @@ class SourceOrderingTest {
         val bucket = Bucket(
             remote = RemoteSource.snapshot<String?> { null },
             local = LocalSource.read({ disk }) {
-                if (inconsistent && !it.isAvailable) Available(null) else it.also { disk = it }
+                if (inconsistent && it is LocalWrite.Reset) Available(null) else it.payload.also { disk = it }
             },
         )
         bucket.load()

@@ -61,7 +61,7 @@ class DiagnosticsTest {
             val time = TestTimeSource()
             val bucket = Bucket(
                 remote = RemoteSource.snapshot(1250.milliseconds) { 2 },
-                local = LocalSource.read({ Availability.Available(1) }) { it },
+                local = LocalSource.read({ Availability.Available(1) }) { it.payload },
             )
             bucket.clock = time
             bucket.load()

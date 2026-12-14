@@ -181,7 +181,7 @@ internal class BucketState<T>(
         }
     }
 
-    suspend fun write(change: LocalWrite<T>): Availability<T> = io.withLock {
+    suspend fun write(change: PaginatedLocalWrite<T>): Availability<T> = io.withLock {
         log("persistence", trace = true) { "write started" }
         // Isolate store cancellation, but remember a successful, non-cancellable commit
         // before the scope checks caller cancellation. Rollback must undo that write.

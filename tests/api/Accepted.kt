@@ -8,6 +8,15 @@ private data class Post(val id: Int, val title: String)
 private data class Rename(val key: Int, val title: String)
 private data class Screen(val posts: List<Post>, val header: String)
 
+private suspend fun <Feed> editFeed(feed: Feed)
+    where Feed : Source<IdentifiedList<Int, Post>>, Feed : Paginating,
+          Feed : RemoteLoading, Feed : Mutating<Rename> {
+    feed.load(LoadPolicy.Remote)
+    val post: Availability<Post> = feed[7]
+    if (feed.pagination.hasNextPage) feed.loadNext()
+    val result: MutationResult = feed.mutate(Rename(7, "edited"))
+}
+
 private suspend fun consumer(scope: CoroutineScope) {
     val local: Bucket<String?, Nothing, LoadingKind.Local> = Bucket(LocalSource.memory(initialValue = null))
     local.load(LoadPolicy.Local)
@@ -23,6 +32,10 @@ private suspend fun consumer(scope: CoroutineScope) {
         first = { Page(listOf(1), 2) },
         next = { Page(listOf(it), null) },
     ))
+    val localLoader: LocalLoading = query
+    localLoader.load(LoadPolicy.Automatic)
+    val pager: Paginating = query
+    pager.loadNext()
     val owner: PaginatedBucket<List<Int>, Nothing, LoadingKind.LocalPaginated> = query
     val localFeed: PaginatedSource<List<Int>> = owner
     query.load(LoadPolicy.Local)
@@ -42,6 +55,15 @@ private suspend fun consumer(scope: CoroutineScope) {
     val found: Availability<Post> = indexed[7]
     val position: Post = stream.value.value.get()[0]
     val editable = Bucket(pages) { op: Rename -> MutationPlan.updateItem(op.key) { it.copy(title = op.title) } }
+    editFeed(editable)
+    val feeds = Partitioned { _: String -> Bucket(pages) { op: Rename ->
+        MutationPlan.updateItem(op.key) { it.copy(title = op.title) }
+    } }
+    val loaders: Partitioned<String, RemoteLoading> = feeds
+    val editors: Partitioned<String, Mutating<Rename>> = feeds
+    loaders["a"].load(LoadPolicy.Remote)
+    editors["a"].mutate(Rename(7, "new"))
+    editFeed(feeds["a"])
     val partitions: Partitioned<String, Bucket<IdentifiedList<Int, Post>, Rename, LoadingKind.RemotePaginated>> =
         Partitioned { editable }
     partitions["a"].mutate(Rename(7, "published"))

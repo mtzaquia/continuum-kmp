@@ -65,6 +65,10 @@ class Input<T> internal constructor(
     }
 }
 
+/**
+ * Built-in sources share the load session and policy. A custom [Source] receives
+ * [Source.load] for every policy. Use the update and load overload to forward a policy.
+ */
 fun <T> Input(source: Source<T>, loads: Boolean = true): Input<T> {
     val signal = when (source) {
         is Bucket<T, *, *> -> source.signal

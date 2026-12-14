@@ -17,6 +17,25 @@ private suspend fun invalid() {
     val text = LocalSource.memory("text")
     val indexed = Bucket(LocalSource.memory(IdentifiedList(listOf(1)) { it }))
 
+    val localLoader: LocalLoading = local
+    localLoader.load(LoadPolicy.Remote) // reject
+    val remoteLoader: RemoteLoading = snapshot
+    remoteLoader.load() // reject
+    remoteLoader.error // reject
+    val pager: Paginating = paged
+    pager.load() // reject
+    pager.value // reject
+    val editor: Mutating<Int> = mutable
+    editor.mutate("wrong") // reject
+    editor.reset() // reject
+    val noEditor: Mutating<Int> = local // reject
+    val wrongLoader: RemoteLoading = Bucket(query) // reject
+    val wrongRemote: LocalLoading = paged // reject
+    val derived = Composition(Input(local)) { it }
+    val noPages: Paginating = derived // reject
+    val noRefresh: RemoteLoading = derived // reject
+    val noLocal: LocalLoading = derived // reject
+    val noEdits: Mutating<Int> = derived // reject
     val source: Source<Int> = local
     val view: PaginatedSource<List<Int>> = paged
     view.mutate(1) // reject

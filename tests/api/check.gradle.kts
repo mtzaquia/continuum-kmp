@@ -4,12 +4,27 @@ import java.io.ByteArrayOutputStream
 fun capabilityMatrix() = buildString {
     appendLine("package consumer")
     appendLine("import com.mtzaquia.continuum.*")
+    for (capability in listOf("Source<*>", "LocalLoading", "RemoteLoading", "Paginating", "Mutating<String>")) {
+        val name = capability.substringBefore("<")
+        appendLine("private fun accept$name(value: $capability) {}")
+    }
     val shapes = listOf("String", "List<String>", "IdentifiedList<Int, String>")
     for ((index, type) in shapes.withIndex()) {
         for (kind in listOf("Local", "LocalPaginated", "Remote", "RemotePaginated")) {
             for (op in listOf("Nothing", "String")) {
                 val bucket = "Bucket<$type, $op, LoadingKind.$kind>"
-                appendLine("private suspend fun check$index$kind$op(direct: $bucket, byKey: Partitioned<Int, $bucket>) {")
+                val concrete = "${kind}Bucket<$type, $op>"
+                appendLine("private suspend fun check$index$kind$op(direct: $bucket, byKey: Partitioned<Int, $bucket>, owner: $concrete, parts: Partitioned<Int, $concrete>) {")
+                for (receiver in listOf("owner", "parts[1]")) {
+                    fun accepts(capability: String, allowed: Boolean) {
+                        appendLine("    accept$capability($receiver)" + if (allowed) "" else " // reject")
+                    }
+                    accepts("Source", true)
+                    accepts("LocalLoading", kind.startsWith("Local"))
+                    accepts("RemoteLoading", kind.startsWith("Remote"))
+                    accepts("Paginating", kind.endsWith("Paginated"))
+                    accepts("Mutating", op == "String")
+                }
                 for (receiver in listOf("direct", "byKey[1]")) {
                     fun call(expression: String, allowed: Boolean) {
                         appendLine("    $receiver$expression" + if (allowed) "" else " // reject")

@@ -42,12 +42,31 @@ interface Source<out T> {
     suspend fun load()
 }
 
-/** Page errors go to the caller. Snapshot errors remain observable through [error]. */
-interface PaginatedSource<out T> : Source<T> {
+/** Request either automatic loading or an explicit local read on a local-only bucket. */
+interface LocalLoading {
+    suspend fun load(policy: LoadPolicy.LocalOnly)
+}
+
+/** Remote-backed buckets accept all three policies, including local reads. */
+interface RemoteLoading {
+    suspend fun load(policy: LoadPolicy)
+}
+
+/** Advance a local or remote feed without depending on its snapshot type. */
+interface Paginating {
     val paginationStates: StateFlow<PaginationState>
     val pagination get() = paginationStates.value
+    /** Throws page failures directly. A failed page keeps its cursor for retry. */
     suspend fun loadNext()
 }
+
+/** Submit an edit without exposing the snapshot or the bucket's lifecycle. */
+interface Mutating<in Operation> {
+    suspend fun mutate(operation: Operation): MutationResult
+}
+
+/** A named combination for properties that need both observation and paging. */
+interface PaginatedSource<out T> : Source<T>, Paginating
 
 // A refresh can invalidate a relationship even when the new snapshot compares equal.
 internal data class Revision(val reset: Long = 0, val refresh: Long = 0)

@@ -6,6 +6,23 @@ import kotlinx.coroutines.flow.*
 import kotlin.test.*
 
 class LocalPageTest {
+    @Test fun localQueryCanBeLoadedAndPagedIndependently() = scenario {
+        var reads = 0
+        val bucket = Bucket(local = LocalPageSource.initial(
+            first = { Page(listOf(++reads), 3) },
+            next = { Page(listOf(it), null) },
+        ))
+        val loader: LocalLoading = bucket
+        val pages: Paginating = bucket
+        loader.load(LoadPolicy.Automatic)
+        pages.loadNext()
+        assertEquals(listOf(1, 3), bucket.value.get())
+        assertFalse(pages.paginationStates.value.hasNextPage)
+        loader.load(LoadPolicy.Local)
+        assertEquals(listOf(2), bucket.value.get())
+        assertTrue(pages.pagination.hasNextPage)
+    }
+
     @Test fun automaticLoadsReuseRowsAndExplicitLoadsRestartTheQuery() = scenario {
         var reads = 0
         var pages = 0

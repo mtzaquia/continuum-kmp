@@ -10,12 +10,12 @@ class InitialPageNotLoaded(name: String) : IllegalStateException("Initial page m
 class InconsistentStoredAvailability(name: String) : IllegalStateException("Unexpected stored availability for $name")
 
 /** One shared snapshot. Op is Nothing for read-only buckets. R determines load policies and paging. */
-open class Bucket<T, Op, R : LoadingKind> internal constructor(
+abstract class Bucket<T, Op, R : LoadingKind> internal constructor(
     name: String,
     local: LocalSource<T>,
     remote: RemoteSource<out T, *>?,
     private val plan: (Op) -> MutationPlan<T>,
-) : Source<T>, AutoCloseable {
+) : Source<T>, Mutating<Op>, AutoCloseable {
     private val state = BucketState(name, local, remote)
     private val loads = Loading(state)
     private val edits = Mutations(state, loads)
@@ -64,7 +64,7 @@ open class Bucket<T, Op, R : LoadingKind> internal constructor(
     }
 
     internal suspend fun requestPage() = state.perform("next-page") { loads.next() }
-    suspend fun mutate(operation: Op): MutationResult = state.perform("mutate") { edits.run { plan(operation) } }
+    override suspend fun mutate(operation: Op): MutationResult = state.perform("mutate") { edits.run { plan(operation) } }
     suspend fun reset() = state.perform("reset") { edits.reset() }
 
     internal suspend fun loadForComposition(policy: CompositionLoadPolicy) = request(when (policy) {
@@ -77,8 +77,25 @@ open class Bucket<T, Op, R : LoadingKind> internal constructor(
     override fun close() = state.scope.cancel()
 }
 
-/** Paginated factories return this subtype so a view can accept [PaginatedSource]. */
-class PaginatedBucket<T, Op, R : LoadingKind.Paginated> internal constructor(
+/** The factory selects a concrete loading capability from the configured sources. */
+class LocalBucket<T, Op> internal constructor(
+    name: String,
+    local: LocalSource<T>,
+    plan: (Op) -> MutationPlan<T>,
+) : Bucket<T, Op, LoadingKind.Local>(name, local, null, plan), LocalLoading {
+    override suspend fun load(policy: LoadPolicy.LocalOnly) = request(policy)
+}
+
+class RemoteBucket<T, Op> internal constructor(
+    name: String,
+    local: LocalSource<T>,
+    remote: RemoteSource<T, LoadingKind.Remote>,
+    plan: (Op) -> MutationPlan<T>,
+) : Bucket<T, Op, LoadingKind.Remote>(name, local, remote, plan), RemoteLoading {
+    override suspend fun load(policy: LoadPolicy) = request(policy)
+}
+
+abstract class PaginatedBucket<T, Op, R : LoadingKind.Paginated> internal constructor(
     name: String,
     local: LocalSource<T>,
     remote: RemoteSource<out T, *>?,
@@ -86,6 +103,23 @@ class PaginatedBucket<T, Op, R : LoadingKind.Paginated> internal constructor(
 ) : Bucket<T, Op, R>(name, local, remote, plan), PaginatedSource<T> {
     override val paginationStates get() = pageState
     override suspend fun loadNext() = requestPage()
+}
+
+class LocalPaginatedBucket<T, Op> internal constructor(
+    name: String,
+    local: LocalPageSource<T>,
+    plan: (Op) -> MutationPlan<T>,
+) : PaginatedBucket<T, Op, LoadingKind.LocalPaginated>(name, local.local, null, plan), LocalLoading {
+    override suspend fun load(policy: LoadPolicy.LocalOnly) = request(policy)
+}
+
+class RemotePaginatedBucket<T, Op> internal constructor(
+    name: String,
+    local: PaginatedLocalSource<T>,
+    remote: RemoteSource<out T, LoadingKind.RemotePaginated>,
+    plan: (Op) -> MutationPlan<T>,
+) : PaginatedBucket<T, Op, LoadingKind.RemotePaginated>(name, local.local, remote, plan), RemoteLoading {
+    override suspend fun load(policy: LoadPolicy) = request(policy)
 }
 
 internal data class Published<T>(

@@ -12,17 +12,65 @@ class CompositionTest {
             next = { Page(IdentifiedList(listOf("xx"), String::length), null) },
         )
         val bucket = Bucket(pages) { id: Int -> MutationPlan.updateItem(id) { it.uppercase() } }
-        val view: PaginatedSource<IdentifiedList<Int, String>> = bucket
-        Composition(Input(view)) { it }.use { derived ->
-            val source: Source<IdentifiedList<Int, String>> = derived
-            source.load()
-            assertFalse(source.isLoading)
-            assertEquals(Available("one"), source[3])
-            assertTrue(view.pagination.hasNextPage)
-            view.loadNext()
-            source.snapshots.first { it.value.get().size == 2 }
-            assertEquals(Available("xx"), source[2])
-            assertFalse(view.pagination.hasNextPage)
+        suspend fun <Feed> exercise(view: Feed)
+            where Feed : Source<IdentifiedList<Int, String>>, Feed : Paginating,
+                  Feed : RemoteLoading, Feed : Mutating<Int> {
+            Composition(Input(view)) { it }.use { derived ->
+                val source: Source<IdentifiedList<Int, String>> = derived
+                source.load()
+                assertFalse(source.isLoading)
+                assertEquals(Available("one"), source[3])
+                assertTrue(view.pagination.hasNextPage)
+                view.loadNext()
+                source.snapshots.first { it.value.get().size == 2 }
+                assertEquals(Available("xx"), source[2])
+                assertFalse(view.pagination.hasNextPage)
+                assertEquals(MutationResult.Completed, view.mutate(3))
+                assertEquals(Available("ONE"), view[3])
+                view.load(LoadPolicy.Remote)
+                assertEquals(Available("one"), view[3])
+                assertEquals(Unavailable, view[2])
+                assertTrue(view.pagination.hasNextPage)
+            }
+        }
+        exercise(bucket)
+    }
+
+    @Test fun customSourceReceivesAutomaticLoadsUnlessExplicitlyAdapted() = scenario {
+        for (policy in CompositionLoadPolicy.entries) {
+            val bucket = Bucket(
+                local = LocalSource.memory(1),
+                remote = RemoteSource.snapshot { 2 },
+            )
+            var calls = 0
+            val policies = mutableListOf<CompositionLoadPolicy>()
+            val custom = object : Source<Int> by bucket {
+                override suspend fun load() {
+                    calls++
+                    bucket.load()
+                }
+
+                suspend fun load(policy: CompositionLoadPolicy) {
+                    policies += policy
+                    bucket.load(when (policy) {
+                        CompositionLoadPolicy.Automatic -> LoadPolicy.Automatic
+                        CompositionLoadPolicy.Local -> LoadPolicy.Local
+                        CompositionLoadPolicy.RemoteWhenAvailable -> LoadPolicy.Remote
+                    })
+                }
+            }
+            Composition(Input(custom)) { it }.use {
+                it.load(policy)
+                assertEquals(1, it.value.get())
+                assertTrue(policies.isEmpty())
+            }
+            val input = Input(id = custom, update = custom.snapshots, load = custom::load)
+            Composition(input) { it }.use {
+                it.load(policy)
+                assertEquals(if (policy == CompositionLoadPolicy.RemoteWhenAvailable) 2 else 1, it.value.get())
+            }
+            assertEquals(1, calls)
+            assertEquals(listOf(policy), policies)
         }
     }
 

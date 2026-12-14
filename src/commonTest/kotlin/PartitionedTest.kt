@@ -5,6 +5,26 @@ import kotlinx.coroutines.flow.*
 import kotlin.test.*
 
 class PartitionedTest {
+    @Test fun independentCapabilitiesShareEachPartitionWithoutSharingAcrossKeys() = scenario {
+        val options = Partitioned { _: String ->
+            Bucket(remote = RemoteSource.snapshot { false }) { flag: Boolean ->
+                MutationPlan.update { Availability.Available(flag) }
+            }
+        }
+        val readers: Partitioned<String, Source<Boolean>> = options
+        val refreshers: Partitioned<String, RemoteLoading> = options
+        val editors: Partitioned<String, Mutating<Boolean>> = options
+        val loader = refreshers["A"]
+        val editor = editors["A"]
+        assertSame<Any>(loader, editor)
+        loader.load(LoadPolicy.Remote)
+        assertFalse(readers["A"].value.get())
+        editor.mutate(true)
+        loader.load(LoadPolicy.Local)
+        assertTrue(readers["A"].value.get())
+        assertFalse(readers["B"].isLoaded)
+    }
+
     @Test fun concurrentLookupsCreateOneBucketPerKey() = scenario {
         val creations = MutableStateFlow(0)
         val profiles = Partitioned { key: String ->

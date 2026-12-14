@@ -6,12 +6,12 @@ import kotlinx.coroutines.flow.*
 import kotlin.test.*
 
 class CompositionParityTest {
-    private class Source<T>(
+    private class External<T>(
         initial: Update<T>,
         val request: suspend (CompositionLoadPolicy) -> Unit = {},
-    ) : UpdateSource<T> {
-        override val snapshots = MutableStateFlow(initial)
-        override suspend fun loadForComposition(policy: CompositionLoadPolicy) = request(policy)
+    ) {
+        val snapshots = MutableStateFlow(initial)
+        fun input() = Input(id = this, update = snapshots, load = request)
     }
 
     @Test fun changingIncidentalStateDoesNotReevaluateACachedInput() = scenario {
@@ -31,10 +31,10 @@ class CompositionParityTest {
     }
 
     @Test fun errorChangesRecomputeBothLevelsOnceEvenWithAnUnchangedValue() = scenario {
-        val source = Source(Update(Available(1)))
+        val source = External(Update(Available(1)))
         var childCalls = 0
         var parentCalls = 0
-        Composition(Input(source)) { childCalls++; it }.use { child ->
+        Composition(source.input()) { childCalls++; it }.use { child ->
             Composition(Input(child)) { parentCalls++; it }.use { parent ->
                 val errors = listOf(IllegalStateException("a"), IllegalStateException("b"), null)
                 for ((i, error) in errors.withIndex()) {
@@ -50,9 +50,9 @@ class CompositionParityTest {
     }
 
     @Test fun blockedInputStillPublishesAnUpdatedAggregate() = scenario {
-        val missing = Source(Update<Int>(error = IllegalStateException("missing")))
-        val other = Source(Update(Available(1)))
-        Composition(Input(missing), Input(other)) { a, b -> a + b }.use { result ->
+        val missing = External(Update<Int>(error = IllegalStateException("missing")))
+        val other = External(Update(Available(1)))
+        Composition(missing.input(), other.input()) { a, b -> a + b }.use { result ->
             val updates = async(start = CoroutineStart.UNDISPATCHED) { result.updates.take(2).toList() }
             other.snapshots.value = Update(Available(1), IllegalStateException("second"))
             val latest = updates.await().last()
@@ -105,16 +105,16 @@ class CompositionParityTest {
 
     @Test fun sharedSessionReusesACompletedFailureAcrossBranches() = scenario {
         var calls = 0
-        val source = Source(Update<Int>(error = IllegalStateException("offline"))) { calls++ }
-        Composition(Input(source)) { it }.use { first ->
-            Composition(Input(source).optional()) { it ?: 0 }.use { later ->
+        val source = External(Update<Int>(error = IllegalStateException("offline"))) { calls++ }
+        Composition(source.input()) { it }.use { first ->
+            Composition(source.input().optional()) { it ?: 0 }.use { later ->
                 val session = LoadSession(CompositionLoadPolicy.Automatic)
                 first.load(session)
                 later.load(session)
                 assertEquals(1, calls)
                 assertEquals(0, later.value.get())
                 assertNotNull(later.error)
-                later.loadForComposition(CompositionLoadPolicy.Local)
+                later.load(CompositionLoadPolicy.Local)
                 assertEquals(2, calls)
             }
         }
@@ -162,8 +162,8 @@ class CompositionParityTest {
     }
 
     @Test fun optionalInputConsumesResetButPreservesItsError() = scenario {
-        val source = Source(Update<Int?>(Available(1)))
-        val optional: Input<Int?> = Input(source).optional()
+        val source = External(Update<Int?>(Available(1)))
+        val optional: Input<Int?> = source.input().optional()
         Composition(optional) { it ?: 0 }.use { parent ->
             val events = async(start = CoroutineStart.UNDISPATCHED) { parent.updates.take(3).toList() }
             source.snapshots.value = Update()
@@ -177,9 +177,9 @@ class CompositionParityTest {
     }
 
     @Test fun sourceErrorsPrecedeTransformFailuresAndRecoverTogether() = scenario {
-        val required = Source(Update(Available(1), IllegalStateException("a")))
-        val optional = Source(Update<Int>(error = IllegalStateException("b")))
-        Composition(Input(required), Input(optional).optional()) { x, y -> x + checkNotNull(y) { "c" } }.use {
+        val required = External(Update(Available(1), IllegalStateException("a")))
+        val optional = External(Update<Int>(error = IllegalStateException("b")))
+        Composition(required.input(), optional.input().optional()) { x, y -> x + checkNotNull(y) { "c" } }.use {
             assertEquals(listOf("a", "b", "c"), assertIs<CompositionError>(it.error).errors.map { e -> e.message })
             assertFalse(it.isLoaded)
             required.snapshots.value = Update(Available(1))
@@ -197,9 +197,9 @@ class CompositionParityTest {
                     remote = RemoteSource.snapshot { calls++; "remote$key" })
             }
             val local = Bucket(LocalSource.read({ Available(1) }) { it })
-            val source = parts["a"]
-            Composition(Input(source)) { it }.use { child ->
-                Composition(Input(local), Input(source).optional(), Input(child)) { a, b, c -> "$a/$b/$c" }.use {
+            val bucket = parts["a"]
+            Composition(Input(bucket)) { it }.use { child ->
+                Composition(Input(local), Input(bucket).optional(), Input(child)) { a, b, c -> "$a/$b/$c" }.use {
                     it.load(policy)
                     val force = policy == CompositionLoadPolicy.RemoteWhenAvailable
                     assertEquals(if (force) "1/remotea/remotea" else "1/locala/locala", it.value.get())
@@ -213,10 +213,10 @@ class CompositionParityTest {
     @Test fun overlappingLoadsTrackProgressUntilBothSettle() = scenario {
         val release = CompletableDeferred<Unit>()
         val entered = CompletableDeferred<Unit>()
-        val source = Source(Update(Available(1))) {
+        val source = External(Update(Available(1))) {
             if (it == CompositionLoadPolicy.Automatic) { entered.complete(Unit); release.await() }
         }
-        Composition(Input(source)) { it }.use { result ->
+        Composition(source.input()) { it }.use { result ->
             val states = async(start = CoroutineStart.UNDISPATCHED) { result.loading.take(3).toList() }
             val load = async { result.load() }
             entered.await()
@@ -233,12 +233,12 @@ class CompositionParityTest {
         var calls = 0
         val entered = CompletableDeferred<Unit>()
         val stopped = CompletableDeferred<Unit>()
-        val source = Source(Update(Available(2))) {
+        val source = External(Update(Available(2))) {
             calls++
             entered.complete(Unit)
             try { awaitCancellation() } finally { stopped.complete(Unit) }
         }
-        Composition(Input(source)) { it }.use { child ->
+        Composition(source.input()) { it }.use { child ->
             Composition(Input(child), Input(child)) { a, b -> a + b }.use { parent ->
                 val load = launch { parent.load() }
                 entered.await()

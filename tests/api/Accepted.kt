@@ -11,7 +11,7 @@ private data class Screen(val posts: List<Post>, val header: String)
 private suspend fun consumer(scope: CoroutineScope) {
     val local: Bucket<String?, Nothing, RemoteKind.None> = Bucket(LocalSource.memory(initialValue = null))
     local.load(LoadPolicy.Local)
-    val source: UpdateSource<String?> = local
+    val source: Source<String?> = local
     val value: String? = source.value.get()
     val failure: Throwable? = source.error
     val snapshot: Update<String?> = source.snapshots.value
@@ -32,6 +32,13 @@ private suspend fun consumer(scope: CoroutineScope) {
         Partitioned { editable }
     partitions["a"].mutate(Rename(7, "published"))
     editable.loadNext()
+    val view: PaginatedSource<IdentifiedList<Int, Post>> = editable
+    val readOnly: PaginatedSource<IdentifiedList<Int, Post>> = Bucket(pages)
+    val selection: Availability<Post> = view[7]
+    view.load()
+    if (view.pagination.hasNextPage) view.loadNext()
+    val derived: Source<Int> = Composition(Input(readOnly)) { it.size }
+    derived.load()
     val relation = Input(indexed).resolving(scope, Post::id) { it.toString() }
     Composition(relation, nullable) { pair, title -> pair.root.filter { it.title == title } }.close()
 

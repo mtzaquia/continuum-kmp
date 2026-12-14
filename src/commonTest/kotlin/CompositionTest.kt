@@ -6,6 +6,37 @@ import kotlinx.coroutines.flow.*
 import kotlin.test.*
 
 class CompositionTest {
+    @Test fun sourcesExposeLoadingObservationAndIndexedLookup() = scenario {
+        val pages = RemoteSource.initial(
+            first = { Page(IdentifiedList(listOf("one"), String::length), 2) },
+            next = { Page(IdentifiedList(listOf("xx"), String::length), null) },
+        )
+        val bucket = Bucket(pages) { id: Int -> MutationPlan.updateItem(id) { it.uppercase() } }
+        val view: PaginatedSource<IdentifiedList<Int, String>> = bucket
+        Composition(Input(view)) { it }.use { derived ->
+            val source: Source<IdentifiedList<Int, String>> = derived
+            source.load()
+            assertFalse(source.isLoading)
+            assertEquals(Available("one"), source[3])
+            assertTrue(view.pagination.hasNextPage)
+            view.loadNext()
+            source.snapshots.first { it.value.get().size == 2 }
+            assertEquals(Available("xx"), source[2])
+            assertFalse(view.pagination.hasNextPage)
+        }
+    }
+
+    @Test fun separateExternalInputsDefaultToIndependentLoads() = scenario {
+        val state = MutableStateFlow(Update(Available(1)))
+        val calls = MutableStateFlow(0)
+        fun input() = Input(update = state) { calls.update { it + 1 } }
+        Composition(input(), input()) { a, b -> a + b }.use {
+            it.load()
+            assertEquals(2, calls.value)
+            assertEquals(2, it.value.get())
+        }
+    }
+
     @Test fun requiredOptionalAndStateInputsRecomputeWithoutLoading() = scenario {
         val currency = MutableStateFlow("EUR")
         val profile = Bucket(LocalSource.memory("me"))
@@ -30,15 +61,13 @@ class CompositionTest {
 
     @Test fun nestedSourcesLoadOncePerGraphAndPropagatePolicies() = scenario {
         val policies = mutableListOf<CompositionLoadPolicy>()
-        val source = object : UpdateSource<Int> {
-            override val snapshots = MutableStateFlow(Update<Int>())
-            override suspend fun loadForComposition(policy: CompositionLoadPolicy) {
-                policies += policy
-                snapshots.value = Update(Available(policies.size))
-            }
+        val snapshots = MutableStateFlow(Update<Int>())
+        fun input() = Input(id = snapshots, update = snapshots) { policy ->
+            policies += policy
+            snapshots.value = Update(Available(policies.size))
         }
-        Composition(Input(source)) { it * 2 }.use { child ->
-            Composition(Input(source), Input(child)) { a, b -> a + b }.use { parent ->
+        Composition(input()) { it * 2 }.use { child ->
+            Composition(input(), Input(child)) { a, b -> a + b }.use { parent ->
                 assertFalse(parent.isLoaded)
                 parent.load(CompositionLoadPolicy.RemoteWhenAvailable)
                 assertEquals(3, parent.value.get())

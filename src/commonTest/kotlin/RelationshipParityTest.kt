@@ -41,14 +41,11 @@ class RelationshipParityTest {
     @Test fun overlappingLoadNeverRetriesANewerFailure() = relationships { owner ->
         val gate = CompletableDeferred<Unit>()
         val entered = CompletableDeferred<Unit>()
-        val root = object : UpdateSource<List<Int>> {
-            override val snapshots = MutableStateFlow(Update(Available(listOf(1))))
-            override suspend fun loadForComposition(policy: CompositionLoadPolicy) {
-                if (policy == CompositionLoadPolicy.Local) { entered.complete(Unit); gate.await() }
-            }
+        val root = Input(update = MutableStateFlow(Update(Available(listOf(1))))) { policy ->
+            if (policy == CompositionLoadPolicy.Local) { entered.complete(Unit); gate.await() }
         }
         var calls = 0
-        val input = Input(root).resolving(owner, { it }) { check(++calls >= 3); it }
+        val input = root.resolving(owner, { it }) { check(++calls >= 3); it }
         Composition(input) { it.root }.use { result ->
             result.snapshots.first { it.error != null }
             val slow = async { result.load(CompositionLoadPolicy.Local) }

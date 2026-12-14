@@ -12,7 +12,12 @@ private suspend fun invalid() {
     val text = LocalSource.memory("text")
     val indexed = Bucket(LocalSource.memory(IdentifiedList(listOf(1)) { it }))
 
-    val source: UpdateSource<Int> = local
+    val source: Source<Int> = local
+    val view: PaginatedSource<List<Int>> = paged
+    view.mutate(1) // reject
+    view.reset() // reject
+    source.loadNext() // reject
+    val invalidSource: PaginatedSource<Int> = snapshot // reject
     source.latest // reject
     local.latest // reject
     Composition(Input(snapshot)) { it }.latest // reject
@@ -49,7 +54,7 @@ private suspend fun invalid() {
     MutationPlan.update<Int> { "wrong" } // reject
     RemoteSource.initial<Int, String>(first = { Page(1, 2) }, next = { Page(1, null) }) // reject
     mutable.reset("key") // reject
-    local.loadForComposition(LoadPolicy.Local) // reject
+    local.loadForComposition(CompositionLoadPolicy.Local) // reject
     Composition(Input(snapshot)) { it }.mutate(0) // reject
     Partitioned { _: String -> local }[1] // reject
 }

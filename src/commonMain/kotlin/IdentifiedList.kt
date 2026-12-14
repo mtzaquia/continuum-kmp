@@ -30,7 +30,7 @@ class IdentifiedList<ID, Item>(
     }
 }
 
-operator fun <ID, Item> Bucket<IdentifiedList<ID, Item>, *, *>.get(id: ID): Availability<Item> {
+operator fun <ID, Item> Source<IdentifiedList<ID, Item>>.get(id: ID): Availability<Item> {
     val items = value as? Availability.Available ?: return Availability.Unavailable
     return items.value.lookup(id)
 }

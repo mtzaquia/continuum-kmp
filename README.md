@@ -43,6 +43,8 @@ observer.cancel()
 - `updates` mirrors Swift iteration. It skips initial idle and preserves a reset boundary before a replacement even if state changes coalesce. It buffers published updates for active collectors without a fixed limit. Cancel idle collectors to release their backlog.
 - `isLoading` and `loading` expose full snapshot progress separately. Paginated buckets also expose `pagination` and `paginationStates`.
 
+Use `Source<T>` for a view that can read, observe and load either a bucket or a composition. Use `PaginatedSource<T>` to also access `pagination`, `paginationStates` and `loadNext()`. Both support indexed lookup on identified snapshots. Keep the concrete bucket for edits, reset and explicit load policies.
+
 ## Choose capabilities
 
 [Factory functions](src/commonMain/kotlin/Buckets.kt) infer `Bucket<Snapshot, Operation, Remote>`. Without a mutation handler, the operation type is `Nothing`, so callers cannot submit an edit. The remote type controls which extension functions the compiler allows.
@@ -146,7 +148,7 @@ Edits run in submission order. A failure before confirmation throws and rolls ba
 
 ## Derived values and relationships
 
-[Composition](src/commonMain/kotlin/Composition.kt) observes buckets, other compositions, `StateFlow` values and external `UpdateSource` implementations. Use a lifecycle-owned coroutine scope for lookups and collectors.
+[Composition](src/commonMain/kotlin/Composition.kt) observes buckets, other compositions, `StateFlow` values and external `Source` implementations. Use a lifecycle-owned coroutine scope for lookups and collectors.
 
 ```kotlin
 val suffix = MutableStateFlow("posts")
@@ -159,7 +161,7 @@ summary.error?.let { println("Could not load the summary") }
 summary.close()
 ```
 
-Required inputs must be available before the transform runs. Use `optional()` to supply null when absent, `Input(source, loads = false)` for observation only and `Input.zip` for additional typed inputs. A load visits each shared source once per graph. Source and transform errors are grouped in `CompositionError` or mapped with `mapFailures`. External sources should publish their errors through `snapshots`.
+Required inputs must be available before the transform runs. Use `optional()` to supply null when absent, `Input(source, loads = false)` for observation only and `Input.zip` for additional typed inputs. A load visits each shared source once per graph. Source and transform errors are grouped in `CompositionError` or mapped with `mapFailures`. For external state use `Input(update = snapshots) { policy -> ... }` with a `StateFlow<Update<T>>`. Pass the same object as `id` to share a load across inputs. Separate inputs load independently by default.
 
 ```kotlin
 val resolved = Input(posts).resolving(scope, Post::id) { id -> api.comments(id) }

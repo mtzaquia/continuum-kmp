@@ -64,7 +64,7 @@ class Input<T> internal constructor(
     }
 }
 
-fun <T> Input(source: UpdateSource<T>, loads: Boolean = true): Input<T> {
+fun <T> Input(source: Source<T>, loads: Boolean = true): Input<T> {
     val signal = when (source) {
         is Bucket<T, *, *> -> source.signal
         is Composition<T> -> source.signal
@@ -72,16 +72,29 @@ fun <T> Input(source: UpdateSource<T>, loads: Boolean = true): Input<T> {
     }
     return Input({ signal?.value ?: Signal(source.snapshots.value) }, signal ?: source.snapshots) { session ->
         if (loads) session.visit(source) {
-            if (source is Composition<T>) source.load(session) else source.loadForComposition(session.policy)
+            when (source) {
+                is Composition<T> -> source.load(session)
+                is Bucket<T, *, *> -> source.loadForComposition(session.policy)
+                else -> source.load()
+            }
         }
     }
+}
+
+/** Adapt external state. Share an identity to coalesce loads across a composition graph. */
+fun <T> Input(
+    id: Any = Any(),
+    update: StateFlow<Update<T>>,
+    load: (suspend (CompositionLoadPolicy) -> Unit)? = null,
+): Input<T> = Input(read = { Signal(update.value) }, changes = update) { session ->
+    if (load != null) session.visit(id) { load(session.policy) }
 }
 
 /** Observes the declared inputs immediately. Close when the derived value is no longer needed. */
 class Composition<T> private constructor(
     private val input: Input<*>,
     private val evaluate: () -> Signal<T>,
-) : UpdateSource<T>, AutoCloseable {
+) : Source<T>, AutoCloseable {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val lock = SynchronizedObject()
     private val output = Publication<T>(Update())
@@ -89,10 +102,9 @@ class Composition<T> private constructor(
     private var previousIdle = emptyList<Boolean>()
     private var activeLoads = 0
     private val progress = MutableStateFlow(false)
-    val loading = progress.asStateFlow()
-    val isLoading get() = loading.value
+    override val loading = progress.asStateFlow()
     override val snapshots = output.snapshots
-    val updates = output.updates
+    override val updates = output.updates
     internal val signal = output.signal
 
     init {
@@ -111,7 +123,8 @@ class Composition<T> private constructor(
         revision = next.revision
     }
 
-    suspend fun load(policy: CompositionLoadPolicy = CompositionLoadPolicy.Automatic) = load(LoadSession(policy))
+    override suspend fun load() = load(CompositionLoadPolicy.Automatic)
+    suspend fun load(policy: CompositionLoadPolicy) = load(LoadSession(policy))
 
     internal suspend fun load(session: LoadSession) {
         currentCoroutineContext().ensureActive()
@@ -124,7 +137,6 @@ class Composition<T> private constructor(
         }
     }
 
-    override suspend fun loadForComposition(policy: CompositionLoadPolicy) = load(policy)
     override fun close() = scope.cancel()
 
     companion object {

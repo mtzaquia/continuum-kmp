@@ -30,12 +30,23 @@ data class Update<out T>(
 
 enum class CompositionLoadPolicy { Automatic, Local, RemoteWhenAvailable }
 
-interface UpdateSource<out T> {
+/** Read and load a bucket or composition without exposing mutation or reset. */
+interface Source<out T> {
     val snapshots: StateFlow<Update<T>>
     val value get() = snapshots.value.value
     val error get() = snapshots.value.error
     val isLoaded get() = value.isAvailable
-    suspend fun loadForComposition(policy: CompositionLoadPolicy) {}
+    val updates: Flow<Update<T>>
+    val loading: StateFlow<Boolean>
+    val isLoading get() = loading.value
+    suspend fun load()
+}
+
+/** Page errors go to the caller. Snapshot errors remain observable through [error]. */
+interface PaginatedSource<out T> : Source<T> {
+    val paginationStates: StateFlow<PaginationState>
+    val pagination get() = paginationStates.value
+    suspend fun loadNext()
 }
 
 // A refresh can invalidate a relationship even when the new snapshot compares equal.

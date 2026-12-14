@@ -10,20 +10,19 @@ class InitialPageNotLoaded(name: String) : IllegalStateException("Initial remote
 class InconsistentStoredAvailability(name: String) : IllegalStateException("Unexpected stored availability for $name")
 
 /** One shared snapshot. Op is Nothing for read-only buckets. R enables remote and page operations. */
-class Bucket<T, Op, R : RemoteKind> internal constructor(
+open class Bucket<T, Op, R : RemoteKind> internal constructor(
     name: String,
     local: LocalSource<T>,
     remote: RemoteSource<out T, *>?,
     private val plan: (Op) -> MutationPlan<T>,
-) : UpdateSource<T>, AutoCloseable {
+) : Source<T>, AutoCloseable {
     private val state = BucketState(name, local, remote)
     private val loads = Loading(state)
     private val edits = Mutations(state, loads)
 
     override val snapshots = state.publication.snapshots
-    val updates = state.publication.updates
-    val loading = state.loading.asStateFlow()
-    val isLoading get() = loading.value
+    override val updates = state.publication.updates
+    override val loading = state.loading.asStateFlow()
     internal val pageState = state.pagination.asStateFlow()
     internal val signal = state.publication.signal
     internal suspend fun isCommitting() = state.gate.withLock { state.commit != null }
@@ -54,7 +53,7 @@ class Bucket<T, Op, R : RemoteKind> internal constructor(
     }
 
     /** Wait for the shared snapshot load. Read [value] and [error] for the outcome. */
-    suspend fun load() = request(LoadPolicy.Automatic)
+    override suspend fun load() = request(LoadPolicy.Automatic)
 
     internal suspend fun request(policy: LoadPolicy) {
         try {
@@ -68,7 +67,7 @@ class Bucket<T, Op, R : RemoteKind> internal constructor(
     suspend fun mutate(operation: Op): MutationResult = state.perform("mutate") { edits.run { plan(operation) } }
     suspend fun reset() = state.perform("reset") { edits.reset() }
 
-    override suspend fun loadForComposition(policy: CompositionLoadPolicy) = request(when (policy) {
+    internal suspend fun loadForComposition(policy: CompositionLoadPolicy) = request(when (policy) {
         CompositionLoadPolicy.Automatic -> LoadPolicy.Automatic
         CompositionLoadPolicy.Local -> LoadPolicy.Local
         CompositionLoadPolicy.RemoteWhenAvailable ->
@@ -76,6 +75,17 @@ class Bucket<T, Op, R : RemoteKind> internal constructor(
     })
 
     override fun close() = state.scope.cancel()
+}
+
+/** Paginated factories return this subtype so a view can accept [PaginatedSource]. */
+class PaginatedBucket<T, Op, R : RemoteKind.Loading> internal constructor(
+    name: String,
+    local: LocalSource<T>,
+    remote: RemoteSource<out T, R>,
+    plan: (Op) -> MutationPlan<T>,
+) : Bucket<T, Op, R>(name, local, remote, plan), PaginatedSource<T> {
+    override val paginationStates get() = pageState
+    override suspend fun loadNext() = requestPage()
 }
 
 internal data class Published<T>(

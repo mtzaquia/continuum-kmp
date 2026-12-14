@@ -1,6 +1,6 @@
 # Kotlin compatibility with Continuum
 
-The current reference is the local Swift `main` revision `042a9ff08c7923c65ab3946d6d36b5a8c3cae691`. The original review covered the public API, implementation, consumer guides and all 11 test suites in [3.0.0-beta.3](https://github.com/mtzaquia/continuum/tree/v3.0.0-beta.3).
+The current reference is [Swift 3.0.0-beta.4 at a0041f9](https://github.com/mtzaquia/continuum/tree/a0041f9c9db804c20b724672d74c7884838d13fa). The original review covered the public API, implementation, consumer guides and all 11 test suites in [3.0.0-beta.3](https://github.com/mtzaquia/continuum/tree/v3.0.0-beta.3).
 
 ## Changes since beta.3
 
@@ -11,6 +11,7 @@ The current reference is the local Swift `main` revision `042a9ff08c7923c65ab394
 - `d6b0cf2` separates pagination from remote loading. [Consumer compilation](../tests/api) checks policies and page operations across four loading kinds, including partitions.
 - `b04e6f5` adds [local paging](../src/commonTest/kotlin/LocalPageTest.kt), including query restarts, retained cursors, edited windows, nested merges, invalidation and supersession.
 - `042a9ff` lets callers leave shared loads promptly. [Load tests](../src/commonTest/kotlin/LoadParityTest.kt) hold active work open while cancelling callers, including requests queued behind mutations, writes and the first page.
+- [298c587](https://github.com/mtzaquia/continuum/commit/298c587d86d22e8aaf9dfc4f6cb7faca644142cd) splits explicit loading, paging and mutation into independent capabilities. [Partition tests](../src/commonTest/kotlin/PartitionedTest.kt) check that narrower views share the same keyed instance. [Composition tests](../src/commonTest/kotlin/CompositionTest.kt) exercise combined capabilities and policy forwarding for direct and adapted custom sources. The [consumer matrix](../tests/api/check.gradle.kts) checks both permitted and rejected capabilities.
 
 ## Coverage by contract
 
@@ -19,7 +20,7 @@ The counts below refer to Swift test declarations. Kotlin groups related cases a
 | Swift suite | Count | Kotlin evidence |
 | --- | ---: | --- |
 | BucketTests | 80 | [Bucket](../src/commonTest/kotlin/BucketTest.kt), [Observation](../src/commonTest/kotlin/ObservationTest.kt) and [Partitioned](../src/commonTest/kotlin/PartitionedTest.kt) cover replay, recovery, nullable values, explicit reset and per-key identity. Loading, edits and paging also use the focused suites below. |
-| BucketTypeTests | 16 | [Collection parity](../src/commonTest/kotlin/CollectionParityTest.kt) checks duplicate handling, position versus key, reindexing and replacement. [Consumer compilation](../tests/api) checks read-only, mutable, local, snapshot, paginated and partitioned declarations. |
+| BucketTypeTests | 18 | [Collection parity](../src/commonTest/kotlin/CollectionParityTest.kt) checks duplicate handling, position versus key, reindexing and replacement. [Consumer compilation](../tests/api) checks read-only, mutable, local, snapshot, paginated and partitioned declarations. |
 | LocalSourceTests | 34 | [Bucket](../src/commonTest/kotlin/BucketTest.kt), [Source ordering](../src/commonTest/kotlin/SourceOrderingTest.kt) and [Observation](../src/commonTest/kotlin/ObservationTest.kt) check canonical storage results, equal instances, explicit reads, invalidation and write consistency. |
 | FreshnessTests | 22 | [Load parity](../src/commonTest/kotlin/LoadParityTest.kt) and [Pagination](../src/commonTest/kotlin/PaginationTest.kt) use a controllable clock for unvalidated, fresh, expired and unlimited snapshots. Full commits renew validation. Edits and pages preserve it. |
 | MutationTests | 18 | [Mutation](../src/commonTest/kotlin/MutationTest.kt) and [Reconciliation](../src/commonTest/kotlin/ReconciliationTest.kt) cover typed plans, acknowledgment, server replacements, rollback, persistence failure and retry before page merge. |
@@ -32,9 +33,9 @@ The counts below refer to Swift test declarations. Kotlin groups related cases a
 
 ## Kotlin-specific choices
 
-- Paginated factories return a `PaginatedBucket` subtype implementing `PaginatedSource`. Kotlin cannot conditionally implement that interface on a generic `Bucket`. Keep the inferred type or expose `PaginatedSource<T>` directly. A declaration widened to `Bucket<T, Op, LoadingKind.RemotePaginated>` still has paging extensions but loses the interface conformance at compile time.
+- Swift combines protocols with `&`. Kotlin functions combine interfaces with generic `where` constraints. Kotlin retains `PaginatedSource<T>` as a named combination of `Source<T>` and `Paginating` for properties. A `Partitioned` value can be exposed through any of its capabilities while retaining one instance per key.
+- Kotlin factories return four concrete bucket types so each can implement exactly one of `LocalLoading` and `RemoteLoading`. All use the same bucket implementation. An explicit base `Bucket` type retains its loading and paging extensions but loses the more specific interface types.
 - Use `LocalPageSource.initial` for lists, `LocalPageSource.identified` for indexed rows and `initial(append = ...)` for a custom merge. Separate names preserve the ID type without relying on overload selection between list and identified list lambdas.
-
 - `snapshots` provides conflated current state, including idle. `updates` buffers published changes for active collectors, skips initial idle and delivers required reset boundaries. Equal updates are suppressed. A Swift Observation invalidation that reports exactly the same state has no equivalent event on a Kotlin `StateFlow`.
 - Composition observes explicit sources. Pass `Input(stateFlow)` for a changing preference, select conditional inputs using Kotlin expressions and use `zip` for more than three inputs. Kotlin has no implicit dependency tracking inside arbitrary getters. A composition checks multi-input samples before transforming them. Independent sources do not form a transaction.
 - Coroutine scopes, cancellation and `close()` control lifetime. Cancel collectors and the scope passed to `resolving` when their owner ends. There is no deterministic ARC deinitialization. Cancelling one caller leaves a shared load running. A completed confirmation survives cancellation unless reset has revoked ownership.

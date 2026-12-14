@@ -43,20 +43,48 @@ observer.cancel()
 - `updates` mirrors Swift iteration. It skips initial idle and preserves a reset boundary before a replacement even if state changes coalesce. It buffers published updates for active collectors without a fixed limit. Cancel idle collectors to release their backlog.
 - `isLoading` and `loading` expose full snapshot progress separately. Paginated buckets also expose `pagination` and `paginationStates`.
 
-Use `Source<T>` for a view that can read, observe and load either a bucket or a composition. Use `PaginatedSource<T>` to also access `pagination`, `paginationStates` and `loadNext()`. Both support indexed lookup on identified snapshots. Keep the concrete bucket for edits, reset and explicit load policies.
+Collecting a flow never starts a load. An idle bucket and a bucket that has exhausted its pages both report `hasNextPage == false`. Use `isLoaded` to check for an available snapshot.
 
 ## Choose capabilities
 
-[Factory functions](src/commonMain/kotlin/Buckets.kt) return `Bucket<Snapshot, Operation, Loading>` or its `PaginatedBucket` subtype. Without a mutation handler, the operation type is `Nothing`, so callers cannot submit an edit. The loading kind controls which extension functions the compiler allows.
+Accept the narrowest interface your caller needs. A refresh button can take `RemoteLoading` without knowing the payload. A composition and a bucket can both supply `Source<T>`.
 
-| Source | Inferred loading kind | Available operations |
+| Interface | What the caller can do |
+| --- | --- |
+| `Source<T>` | Observe the snapshot, error and progress, look up identified items and call `load()`. |
+| `LocalLoading` | Select `LoadPolicy.Automatic` or `Local` on a local-only bucket. |
+| `RemoteLoading` | Select `Automatic`, `Local` or `Remote` on a remote-backed bucket. |
+| `Paginating` | Read `pagination`, collect `paginationStates` and call `loadNext()`. |
+| `Mutating<Op>` | Submit a typed edit using `mutate(operation)` and inspect the `MutationResult`. |
+
+Use Kotlin's `where` clause when an action needs several capabilities on the same instance.
+
+```kotlin
+suspend fun refresh(target: RemoteLoading) {
+    target.load(LoadPolicy.Remote)
+}
+
+suspend fun <Feed> loadMore(feed: Feed)
+    where Feed : Source<List<String>>, Feed : Paginating {
+    if (!feed.isLoaded) feed.load()
+    else if (feed.pagination.hasNextPage) feed.loadNext()
+}
+```
+
+For a stored property that needs both observation and paging, use `PaginatedSource<T>`. Keep the concrete bucket for `reset()` and `close()`.
+
+### Choose a provider
+
+[Bucket factories](src/commonMain/kotlin/Buckets.kt) infer a type from the configured sources. The operation type is `Nothing` when you omit the mutation handler. Each bucket implements one explicit loading interface. A remote-backed bucket also uses `RemoteLoading` for cache reads.
+
+| Provider | Inferred type | Cursor owner |
 | --- | --- | --- |
-| Local only | `LoadingKind.Local` | `load()`, automatic and local policies, `reset()` |
-| `LocalPageSource.initial` or `identified` | `LoadingKind.LocalPaginated` | Local policies plus `loadNext()` and pagination state |
-| `RemoteSource.snapshot` | `LoadingKind.Remote` | Also `load(LoadPolicy.Remote)` |
-| `RemoteSource.initial` | `LoadingKind.RemotePaginated` | Also `loadNext()` and pagination state |
+| `LocalSource.memory` or `read` | `LocalBucket<T, Op>` | None |
+| `LocalPageSource.initial` or `identified` | `LocalPaginatedBucket<T, Op>` | Local query |
+| `RemoteSource.snapshot` | `RemoteBucket<T, Op>` | None |
+| `RemoteSource.initial` | `RemotePaginatedBucket<T, Op>` | Remote feed |
 
-Let Kotlin infer the concrete type when you own a feed. When writing a repository interface, expose `PaginatedSource<T>` for readers or `PaginatedBucket<T, Op, Loading>` for clients that also edit. An explicit base `Bucket` declaration keeps the paging extensions but loses the ability to pass it directly as a `PaginatedSource`.
+Prefer inference for the owner. Widening a declaration to `Bucket<T, Op, LoadingKind.RemotePaginated>` preserves the policy and paging extension calls but hides the `RemoteLoading` and `Paginating` interfaces from the compiler.
 
 A [Partitioned](src/commonMain/kotlin/Partitioned.kt) factory creates one stable instance per key. Each bucket loads and resets independently. Keys remain retained for the container's lifetime.
 
@@ -64,7 +92,8 @@ A [Partitioned](src/commonMain/kotlin/Partitioned.kt) factory creates one stable
 val profiles = Partitioned { account: String ->
     Bucket(remote = RemoteSource.snapshot { fetchProfile(account) })
 }
-profiles["work"].load()
+val refreshers: Partitioned<String, RemoteLoading> = profiles
+refresh(refreshers["work"]) // Same instance as profiles["work"].
 profiles["personal"].reset()
 ```
 
@@ -97,9 +126,9 @@ profile.load()
 
 Import `kotlin.time.Duration.Companion.minutes` for the duration above.
 
-- Automatic loading reuses a fresh publication. An empty bucket checks storage first, then fetches on a miss or when validation is due. A stale published snapshot refreshes directly from remote. An interval of zero validates every automatic load. Omitting it disables time-based validation.
+- Automatic loading reuses a fresh publication. An empty bucket checks storage first, then fetches on a miss or when validation is due. A local read failure ends the attempt. A stale published snapshot refreshes directly from remote. An interval of zero validates every automatic load. Omitting it disables time-based validation.
 - `LoadPolicy.Local` explicitly rereads the store. A hit can publish during a remote refresh and preserves a remote error. A miss clears the publication. A late read cannot overwrite a commit or page.
-- `LoadPolicy.Remote` skips the local read. Remote loads publish the value returned by the store. A snapshot write returning an unexpected availability sets `error` to `InconsistentStoredAvailability`.
+- `LoadPolicy.Remote` skips the local read. Remote loads publish the value returned by the store. A refresh joins an active snapshot fetch or starts a new fetch after a pending commit. A snapshot write returning an unexpected availability sets `error` to `InconsistentStoredAvailability`.
 
 [Loading](src/commonMain/kotlin/Loading.kt) coalesces overlapping reads of the same kind. Cancelling a caller ends its wait promptly. A snapshot load returns normally in the cancelled coroutine, and a page wait throws `CancellationException`. Work that already started can still publish even when every caller leaves. Cancelled queued requests leave without starting a fetch. Custom composition inputs must cooperate with cancellation. Call `currentCoroutineContext().ensureActive()` before doing further work if needed. A superseded snapshot load also returns normally.
 
@@ -174,7 +203,7 @@ val result = editable.mutate(Rename(7, "New title"))
 
 [Mutation plans](src/commonMain/kotlin/MutationPlan.kt) support `noChange`, optimistic `update` and `updateItem`, plus endpoint-first `remote` and `remoteItem`. A whole-snapshot edit returns `Availability`, so it can clear the snapshot. An endpoint can acknowledge an optimistic edit or supply its replacement. Remote-first edits use `MutationApplication.NoChange` or `MutationApplication.Update`.
 
-Edits run in submission order. A failure before confirmation throws and rolls back the prior publication and any successful optimistic write. Mutation failures never replace a load error. A confirmed edit stays visible if persistence fails. The caller receives `MutationResult.CompletedWithPersistenceFailure`. Paging retries that write before merging another page. Reset supersedes older work, and a failed reset restores the committed value, error, freshness and cursor.
+Edits run in submission order. A failure before confirmation throws and rolls back the prior publication and any successful optimistic write. Mutation failures never replace a load error. A confirmed edit stays visible if persistence fails. Handle `MutationResult.CompletedWithPersistenceFailure` without resubmitting the edit. Explicit local reads still run but cannot overwrite the unsaved confirmation. Paging retries that write before merging another page. Reset supersedes older work, and a failed reset restores the committed value, error, freshness and cursor.
 
 ## Derived values and relationships
 
@@ -191,7 +220,16 @@ summary.error?.let { println("Could not load the summary") }
 summary.close()
 ```
 
-Required inputs must be available before the transform runs. Use `optional()` to supply null when absent, `Input(source, loads = false)` for observation only and `Input.zip` for additional typed inputs. A load visits each shared source once per graph. Source and transform errors are grouped in `CompositionError` or mapped with `mapFailures`. For external state use `Input(update = snapshots) { policy -> ... }` with a `StateFlow<Update<T>>`. Pass the same object as `id` to share a load across inputs. Separate inputs load independently by default.
+Required inputs must be available before the transform runs. Use `optional()` to supply null when absent, `Input(source, loads = false)` for observation only and `Input.zip` for additional typed inputs. A load visits each shared source once per graph. Source and transform errors are grouped in `CompositionError` or mapped with `mapFailures`.
+`Input(source)` forwards composition policies to built-in buckets and compositions. A custom `Source` receives plain `load()` for every policy, even `CompositionLoadPolicy.Local`. To handle the policy explicitly, pass a `StateFlow<Update<T>>` and a callback.
+
+```kotlin
+val input = Input(id = repository, update = repository.snapshots) { policy ->
+    repository.refresh(policy)
+}
+```
+
+Use the same object as `id` to share one load across inputs. Separate inputs load independently by default. A local policy alone cannot prevent network access in a custom callback or a relationship resolver.
 
 ```kotlin
 val resolved = Input(posts).resolving(scope, Post::id) { id -> api.comments(id) }

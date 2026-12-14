@@ -46,9 +46,9 @@ private suspend fun invalid() {
     Bucket(pages, LocalSource.memory(listOf(1))) // reject
     Bucket(RemoteSource.snapshot { 1 }, PaginatedLocalSource.list<Int>()) // reject
     Bucket(RemoteSource.snapshot<Int> { 1 }, text) // reject
-    val invalidKind: Bucket<Int, Nothing, RemoteKind.None> = snapshot // reject
-    val invalidOp: Bucket<Int, String, RemoteKind.None> = mutable // reject
-    val invalidPage: Bucket<Int, Nothing, RemoteKind.Paginated> = local // reject
+    val invalidKind: Bucket<Int, Nothing, LoadingKind.Local> = snapshot // reject
+    val invalidOp: Bucket<Int, String, LoadingKind.Local> = mutable // reject
+    val invalidPage: Bucket<Int, Nothing, LoadingKind.RemotePaginated> = local // reject
     val wrong: Availability<String> = indexed[1] // reject
     val mixed: Update<Int> = text // reject
     MutationPlan.update<Int> { "wrong" } // reject

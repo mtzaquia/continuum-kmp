@@ -29,7 +29,7 @@ class ReconciliationTest {
         }
     }
 
-    private fun failingRefresh(): RemoteSource<List<Int>, RemoteKind.Paginated> {
+    private fun failingRefresh(): RemoteSource<List<Int>, LoadingKind.RemotePaginated> {
         var loads = 0
         return RemoteSource.initial(
             first = { check(++loads == 1) { "refresh" }; Page(listOf(1), 2) },

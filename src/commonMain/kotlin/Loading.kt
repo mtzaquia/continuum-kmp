@@ -278,7 +278,7 @@ internal class Loading<T>(private val state: BucketState<T>) {
             return if (base == null) incoming else checkNotNull(state.append)(base.update.value.get(), incoming)
         }
         if (base == null) {
-            val change = if (state.remote?.kind == RemoteKind.Paginated) PaginatedLocalWrite.InitialPage(incoming)
+            val change = if (state.remote?.kind == LoadingKind.RemotePaginated) PaginatedLocalWrite.InitialPage(incoming)
                          else PaginatedLocalWrite.Replace(Availability.Available(incoming))
             return state.write(change).get()
         }

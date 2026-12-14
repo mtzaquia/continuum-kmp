@@ -1,14 +1,14 @@
 import java.io.ByteArrayOutputStream
 
-// Exercise the same consumer calls against every shape, remote kind and edit capability.
+// Exercise the same consumer calls against every shape, loading kind and edit capability.
 fun capabilityMatrix() = buildString {
     appendLine("package consumer")
     appendLine("import com.mtzaquia.continuum.*")
     val shapes = listOf("String", "List<String>", "IdentifiedList<Int, String>")
     for ((index, type) in shapes.withIndex()) {
-        for (kind in listOf("None", "Snapshot", "Paginated")) {
+        for (kind in listOf("Local", "Remote", "RemotePaginated")) {
             for (op in listOf("Nothing", "String")) {
-                val bucket = "Bucket<$type, $op, RemoteKind.$kind>"
+                val bucket = "Bucket<$type, $op, LoadingKind.$kind>"
                 appendLine("private suspend fun check$index$kind$op(direct: $bucket, byKey: Partitioned<Int, $bucket>) {")
                 for (receiver in listOf("direct", "byKey[1]")) {
                     fun call(expression: String, allowed: Boolean) {
@@ -16,10 +16,10 @@ fun capabilityMatrix() = buildString {
                     }
                     call(".load()", true)
                     call(".load(LoadPolicy.Local)", true)
-                    call(".load(LoadPolicy.Remote)", kind != "None")
-                    call(".loadNext()", kind == "Paginated")
-                    call(".pagination.hasNextPage", kind == "Paginated")
-                    call(".paginationStates.value", kind == "Paginated")
+                    call(".load(LoadPolicy.Remote)", kind.startsWith("Remote"))
+                    call(".loadNext()", kind.endsWith("Paginated"))
+                    call(".pagination.hasNextPage", kind.endsWith("Paginated"))
+                    call(".paginationStates.value", kind.endsWith("Paginated"))
                     call(".mutate(\"edit\")", op == "String")
                     call(".mutate(0)", false)
                     call("[0].get()", index == 2)

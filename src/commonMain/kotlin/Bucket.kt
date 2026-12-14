@@ -9,8 +9,8 @@ import kotlin.time.TimeSource
 class InitialPageNotLoaded(name: String) : IllegalStateException("Initial remote page missing for $name")
 class InconsistentStoredAvailability(name: String) : IllegalStateException("Unexpected stored availability for $name")
 
-/** One shared snapshot. Op is Nothing for read-only buckets. R enables remote and page operations. */
-open class Bucket<T, Op, R : RemoteKind> internal constructor(
+/** One shared snapshot. Op is Nothing for read-only buckets. R determines load policies and paging. */
+open class Bucket<T, Op, R : LoadingKind> internal constructor(
     name: String,
     local: LocalSource<T>,
     remote: RemoteSource<out T, *>?,
@@ -33,7 +33,7 @@ open class Bucket<T, Op, R : RemoteKind> internal constructor(
     init {
         Continuum.emit(trace = true) {
             "[lifecycle] configured ${state.identity} local=1 writable=1 remote=${remote != null} " +
-                "paginated=${remote?.kind == RemoteKind.Paginated} invalidations=${if (local.invalidations == null) 0 else 1} " +
+                "paginated=${remote?.kind == LoadingKind.RemotePaginated} invalidations=${if (local.invalidations == null) 0 else 1} " +
                 "stale-after=${remote?.staleAfter.secondsText()}"
         }
         local.invalidations?.let { events ->
@@ -78,10 +78,10 @@ open class Bucket<T, Op, R : RemoteKind> internal constructor(
 }
 
 /** Paginated factories return this subtype so a view can accept [PaginatedSource]. */
-class PaginatedBucket<T, Op, R : RemoteKind.Loading> internal constructor(
+class PaginatedBucket<T, Op, R : LoadingKind.Paginated> internal constructor(
     name: String,
     local: LocalSource<T>,
-    remote: RemoteSource<out T, R>,
+    remote: RemoteSource<out T, *>?,
     plan: (Op) -> MutationPlan<T>,
 ) : Bucket<T, Op, R>(name, local, remote, plan), PaginatedSource<T> {
     override val paginationStates get() = pageState

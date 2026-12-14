@@ -6,7 +6,7 @@ import kotlinx.coroutines.flow.*
 import java.lang.ref.*
 
 private class Payload(val n: Int)
-private fun seeded(): Pair<Bucket<Payload, Nothing, RemoteKind.None>, WeakReference<Payload>> {
+private fun seeded(): Pair<Bucket<Payload, Nothing, LoadingKind.Local>, WeakReference<Payload>> {
     val seed = Payload(1)
     return Bucket(LocalSource.memory(seed)) to WeakReference(seed)
 }
@@ -18,7 +18,7 @@ private fun expectReleased(ref: WeakReference<*>) {
     }
     error("still retained")
 }
-private fun submit(bucket: Bucket<Payload, Payload, RemoteKind.None>) : WeakReference<Payload> {
+private fun submit(bucket: Bucket<Payload, Payload, LoadingKind.Local>) : WeakReference<Payload> {
     val item = Payload(2)
     runBlocking { bucket.mutate(item); bucket.mutate(Payload(3)) }
     return WeakReference(item)

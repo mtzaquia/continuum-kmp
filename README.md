@@ -47,13 +47,13 @@ Use `Source<T>` for a view that can read, observe and load either a bucket or a 
 
 ## Choose capabilities
 
-[Factory functions](src/commonMain/kotlin/Buckets.kt) infer `Bucket<Snapshot, Operation, Remote>`. Without a mutation handler, the operation type is `Nothing`, so callers cannot submit an edit. The remote type controls which extension functions the compiler allows.
+[Factory functions](src/commonMain/kotlin/Buckets.kt) infer `Bucket<Snapshot, Operation, Loading>`. Without a mutation handler, the operation type is `Nothing`, so callers cannot submit an edit. The loading kind controls which extension functions the compiler allows.
 
-| Source | Inferred remote kind | Available operations |
+| Source | Inferred loading kind | Available operations |
 | --- | --- | --- |
-| Local only | `RemoteKind.None` | `load()`, automatic and local policies, `reset()` |
-| `RemoteSource.snapshot` | `RemoteKind.Snapshot` | Also `load(LoadPolicy.Remote)` |
-| `RemoteSource.initial` | `RemoteKind.Paginated` | Also `loadNext()` and pagination state |
+| Local only | `LoadingKind.Local` | `load()`, automatic and local policies, `reset()` |
+| `RemoteSource.snapshot` | `LoadingKind.Remote` | Also `load(LoadPolicy.Remote)` |
+| `RemoteSource.initial` | `LoadingKind.RemotePaginated` | Also `loadNext()` and pagination state |
 
 A [Partitioned](src/commonMain/kotlin/Partitioned.kt) factory creates one stable instance per key. Each bucket loads and resets independently. Keys remain retained for the container's lifetime.
 

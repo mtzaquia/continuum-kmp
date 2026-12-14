@@ -112,11 +112,11 @@ class OrderingTest {
         val first = launch { bucket.load() }
         entered.await()
         val second = async(start = CoroutineStart.UNDISPATCHED) { bucket.load(LoadPolicy.Remote) }
-        first.cancel()
-        assertTrue(bucket.isLoading)
-        assertFalse(first.isCompleted)
-        reply.complete(4)
-        first.join()
+        try {
+            first.cancelAndJoin()
+            assertTrue(bucket.isLoading)
+            assertFalse(second.isCompleted)
+        } finally { reply.complete(4) }
         assertTrue(first.isCancelled)
         second.await()
         assertEquals(1, calls)

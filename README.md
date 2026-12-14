@@ -93,7 +93,7 @@ Import `kotlin.time.Duration.Companion.minutes` for the duration above.
 - `LoadPolicy.Local` explicitly rereads the store. A hit can publish during a remote refresh and preserves a remote error. A miss clears the publication. A late read cannot overwrite a commit or page.
 - `LoadPolicy.Remote` skips the local read. Remote loads publish the value returned by the store. A snapshot write returning an unexpected availability sets `error` to `InconsistentStoredAvailability`.
 
-[Loading](src/commonMain/kotlin/Loading.kt) coalesces overlapping reads of the same kind. Once a snapshot load has joined shared work, a cancelled caller waits for it to settle and returns normally. Its coroutine remains cancelled. Call `currentCoroutineContext().ensureActive()` before doing further work if needed. A superseded snapshot load also returns normally.
+[Loading](src/commonMain/kotlin/Loading.kt) coalesces overlapping reads of the same kind. Cancelling a caller ends its wait promptly. A snapshot load returns normally in the cancelled coroutine, and a page wait throws `CancellationException`. Work that already started can still publish even when every caller leaves. Queued requests leave without starting a fetch. Custom composition inputs must cooperate with cancellation. Call `currentCoroutineContext().ensureActive()` before doing further work if needed. A superseded snapshot load also returns normally.
 
 If a snapshot source throws `CancellationException` during a read, fetch or write, the bucket keeps its current value and error without emitting an update. A cancelled read stops the load before remote fallback.
 

@@ -258,10 +258,11 @@ class CompositionParityTest {
         Composition(Input(bucket)) { it }.use { result ->
             val load = launch { result.load() }
             started.await()
-            load.cancel()
-            assertTrue(bucket.isLoading)
-            reply.complete(4)
-            load.join()
+            try {
+                load.cancelAndJoin()
+                assertFalse(result.isLoading)
+                assertTrue(bucket.isLoading)
+            } finally { reply.complete(4) }
             result.snapshots.first { it.value == Available(4) }
             assertFalse(result.isLoading)
         }

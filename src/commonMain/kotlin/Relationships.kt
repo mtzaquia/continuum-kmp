@@ -52,6 +52,7 @@ private class Relationship<Item, Root : Collection<Item>, ID, Related>(
                 if (failure == null) emptyMap() else entries.filterValues { it.result?.isFailure == true }
             }
             source.load(session)
+            currentCoroutineContext().ensureActive()
             scope.ensureActive()
             observe(failed)
             while (true) {

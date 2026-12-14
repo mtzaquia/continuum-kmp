@@ -73,7 +73,7 @@ class LoadParityTest {
         assertEquals(Update(Available(2)), bucket.snapshots.value)
     }
 
-    @Test fun cancelledCallerReturnsAfterSharedSnapshotWorkSettles() = scenario {
+    @Test fun cancelledCallerReturnsBeforeSharedSnapshotWorkSettles() = scenario {
         for (policy in listOf(LoadPolicy.Local, LoadPolicy.Remote, LoadPolicy.Automatic)) {
             val entered = CompletableDeferred<Unit>()
             val release = CompletableDeferred<Int>()
@@ -93,16 +93,126 @@ class LoadParityTest {
                 returned = true
             }
             entered.await()
-            caller.cancel()
-            assertFalse(caller.isCompleted)
-            release.complete(7)
-            caller.join()
-            assertTrue(returned)
-            assertTrue(caller.isCancelled)
+            try {
+                caller.cancelAndJoin()
+                assertTrue(returned)
+                assertTrue(caller.isCancelled)
+                assertTrue(bucket.isLoading)
+                assertFalse(bucket.isLoaded)
+            } finally { release.complete(7) }
+            bucket.loading.first { !it }
             assertEquals(if (policy == LoadPolicy.Automatic) 8 else 7, bucket.value.get())
             assertFalse(bucket.isLoading)
             assertNull(bucket.error)
         }
+    }
+
+    @Test fun onlyRemainingPageWaiterReceivesSharedQueryFailure() = scenario {
+        val started = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        var calls = 0
+        val error = IllegalStateException("query")
+        val bucket = Bucket(local = LocalPageSource.initial(first = { Page(listOf(1), 2) }) {
+            if (++calls == 1) {
+                started.complete(Unit)
+                release.await()
+                throw error
+            }
+            Page(listOf(it), null)
+        })
+        bucket.load()
+        val first = async { runCatching { bucket.loadNext() } }
+        started.await()
+        var caught: Throwable? = null
+        val second = launch(start = CoroutineStart.UNDISPATCHED) {
+            caught = runCatching { bucket.loadNext() }.exceptionOrNull()
+        }
+        try {
+            second.cancelAndJoin()
+            assertIs<CancellationException>(caught)
+            assertTrue(bucket.pagination.isLoadingNextPage)
+            assertFalse(first.isCompleted)
+        } finally { release.complete(Unit) }
+        assertSame(error, first.await().exceptionOrNull())
+        assertNull(bucket.error)
+        assertTrue(bucket.pagination.hasNextPage)
+        bucket.loadNext()
+        assertEquals(2, calls)
+        assertEquals(listOf(1, 2), bucket.value.get())
+    }
+
+    @Test fun cancelledPageWaitingForFirstLoadNeverFetchesNextPage() = scenario {
+        val started = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        var pages = 0
+        val bucket = Bucket(remote = RemoteSource.initial(
+            first = { started.complete(Unit); release.await(); Page(listOf(1), 2) },
+            next = { pages++; Page(listOf(it), null) },
+        ))
+        val first = async { bucket.load() }
+        started.await()
+        val page = launch(start = CoroutineStart.UNDISPATCHED) { bucket.loadNext() }
+        try {
+            page.cancelAndJoin()
+            assertTrue(bucket.isLoading)
+        } finally { release.complete(Unit) }
+        first.await()
+        assertEquals(0, pages)
+        assertTrue(bucket.pagination.hasNextPage)
+    }
+
+    @Test fun cancellingActiveCommitWaitAndQueuedRefreshKeepsTheOriginalWrite() = scenario {
+        val writing = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        var requests = 0
+        val bucket = Bucket(
+            local = LocalSource.read({ Unavailable }) { writing.complete(Unit); release.await(); it.payload },
+            remote = RemoteSource.snapshot { ++requests },
+        )
+        val first = launch { bucket.load(LoadPolicy.Remote) }
+        writing.await()
+        val queued = launch(start = CoroutineStart.UNDISPATCHED) { bucket.load(LoadPolicy.Remote) }
+        try {
+            first.cancelAndJoin()
+            queued.cancelAndJoin()
+            assertTrue(bucket.isLoading)
+            assertFalse(bucket.isLoaded)
+        } finally { release.complete(Unit) }
+        bucket.loading.first { !it }
+        assertEquals(1, requests)
+        assertEquals(1, bucket.value.get())
+    }
+
+    @Test fun cancelledLoadsQueuedBehindMutationNeverStart() = scenario {
+        val editing = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        var loads = 0
+        var pages = 0
+        val remote = RemoteSource.initial(first = { Page(listOf(++loads), 2) }) {
+            pages++
+            Page(listOf(it), null)
+        }
+        val bucket = Bucket(remote) { _: Unit ->
+            MutationPlan.update({ Available(it + 3) }) {
+                editing.complete(Unit)
+                release.await()
+                RemoteOutcome.Acknowledged
+            }
+        }
+        bucket.load()
+        val mutation = async { bucket.mutate(Unit) }
+        editing.await()
+        val refresh = launch(start = CoroutineStart.UNDISPATCHED) { bucket.load(LoadPolicy.Remote) }
+        val page = launch(start = CoroutineStart.UNDISPATCHED) { bucket.loadNext() }
+        try {
+            refresh.cancelAndJoin()
+            page.cancelAndJoin()
+            assertFalse(mutation.isCompleted)
+        } finally { release.complete(Unit) }
+        mutation.await()
+        assertEquals(1, loads)
+        assertEquals(0, pages)
+        assertEquals(listOf(1, 3), bucket.value.get())
     }
 
     @Test fun cachedValidationIsOneLoadingIntervalIncludingPublication() = scenario {
@@ -293,9 +403,12 @@ class LoadParityTest {
         initial.complete(Unit)
         first.await()
         paging.await()
-        readers.forEach { it.cancel() }
-        release.complete(Unit)
-        readers.joinAll()
+        try {
+            readers.forEach { it.cancel() }
+            readers.joinAll()
+            assertTrue(bucket.pagination.isLoadingNextPage)
+        } finally { release.complete(Unit) }
+        bucket.paginationStates.first { !it.isLoadingNextPage }
         assertEquals(1, pages)
         assertEquals(listOf(1, 2), bucket.value.get())
         assertFalse(bucket.pagination.hasNextPage)

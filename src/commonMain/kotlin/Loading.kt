@@ -16,16 +16,11 @@ private class Fetching(val page: Boolean, val operation: String?) {
     lateinit var task: Load
 }
 
-// A caller owns its wait, never the fetch. Report cancellation after shared work settles.
+// Work belongs to the bucket scope. Cancelling an await only releases this caller.
 private suspend fun awaitLoad(task: Load?, read: Read?) {
-    val result = withContext(NonCancellable) {
-        runCatching {
-            task?.await()?.getOrThrow()
-            read?.refresh?.await()?.getOrThrow()
-        }
-    }
+    task?.await()?.getOrThrow()
+    read?.refresh?.await()?.getOrThrow()
     currentCoroutineContext().ensureActive()
-    result.exceptionOrNull()?.let { throw it }
 }
 
 internal class Loading<T>(private val state: BucketState<T>) {

@@ -19,6 +19,7 @@ internal class LoadSession(val policy: CompositionLoadPolicy) {
     suspend fun visit(source: Any, operation: suspend () -> Unit) {
         val done = CompletableDeferred<Unit>()
         val pending = gate.withLock {
+            currentCoroutineContext().ensureActive()
             visits.firstOrNull { it.first === source }?.second.also {
                 if (it == null) visits += source to done
             }

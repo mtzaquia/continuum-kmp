@@ -236,7 +236,8 @@ class SourceOrderingTest {
         )
         bucket.load()
         assertNull(disk.get())
-        assertFailsWith<InconsistentStoredAvailability> { bucket.reset() }
+        val resetter: Resetting = bucket
+        assertFailsWith<InconsistentStoredAvailability> { resetter.reset() }
         assertNull(bucket.value.get())
         assertNull(bucket.error)
         inconsistent = false

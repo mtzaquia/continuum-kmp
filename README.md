@@ -56,6 +56,7 @@ Accept the narrowest interface your caller needs. A refresh button can take `Rem
 | `RemoteLoading` | Select `Automatic`, `Local` or `Remote` on a remote-backed bucket. |
 | `Paginating` | Read `pagination`, collect `paginationStates` and call `loadNext()`. |
 | `Mutating<Op>` | Submit a typed edit using `mutate(operation)` and inspect the `MutationResult`. |
+| `Resetting` | Call `reset()` without access to the snapshot. Subscribers stay connected. |
 
 Use Kotlin's `where` clause when an action needs several capabilities on the same instance.
 
@@ -71,7 +72,9 @@ suspend fun <Feed> loadMore(feed: Feed)
 }
 ```
 
-For a stored property that needs both observation and paging, use `PaginatedSource<T>`. Keep the concrete bucket for `reset()` and `close()`.
+For a stored property that needs both observation and paging, use `PaginatedSource<T>`. Keep `close()` with the owner.
+
+Every bucket implements `Resetting`. A session can hold a `List<Resetting>` containing buckets with different snapshot types. Reset can change persistent storage and can throw. Expose `Source<T>` to screens that only need to read and load. A composition reflects resets of its inputs and has no reset operation of its own.
 
 ### Choose a provider
 
@@ -93,8 +96,9 @@ val profiles = Partitioned { account: String ->
     Bucket(remote = RemoteSource.snapshot { fetchProfile(account) })
 }
 val refreshers: Partitioned<String, RemoteLoading> = profiles
+val resetters: Partitioned<String, Resetting> = profiles
 refresh(refreshers["work"]) // Same instance as profiles["work"].
-profiles["personal"].reset()
+resetters["personal"].reset()
 ```
 
 ### Migrating explicit declarations

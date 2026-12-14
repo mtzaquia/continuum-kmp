@@ -36,7 +36,13 @@ private suspend fun invalid() {
     val noRefresh: RemoteLoading = derived // reject
     val noLocal: LocalLoading = derived // reject
     val noEdits: Mutating<Int> = derived // reject
+    val noReset: Resetting = derived // reject
+    val resetter: Resetting = local
+    resetter.load() // reject
+    resetter.value // reject
+    resetter.close() // reject
     val source: Source<Int> = local
+    source.reset() // reject
     val view: PaginatedSource<List<Int>> = paged
     view.mutate(1) // reject
     view.reset() // reject

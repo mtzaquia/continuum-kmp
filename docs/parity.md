@@ -1,6 +1,6 @@
 # Kotlin compatibility with Continuum
 
-The current reference is [Swift 3.0.0-beta.4 at a0041f9](https://github.com/mtzaquia/continuum/tree/a0041f9c9db804c20b724672d74c7884838d13fa). The original review covered the public API, implementation, consumer guides and all 11 test suites in [3.0.0-beta.3](https://github.com/mtzaquia/continuum/tree/v3.0.0-beta.3).
+The current reference is [Swift main at b6e1f50](https://github.com/mtzaquia/continuum/tree/b6e1f50cfdba7b5f807b72ed2fc16a83b96b04e5), one commit after [3.0.0-beta.4](https://github.com/mtzaquia/continuum/tree/a0041f9c9db804c20b724672d74c7884838d13fa). The original review covered the public API, implementation, consumer guides and all 11 test suites in [3.0.0-beta.3](https://github.com/mtzaquia/continuum/tree/v3.0.0-beta.3).
 
 ## Changes since beta.3
 
@@ -12,6 +12,7 @@ The current reference is [Swift 3.0.0-beta.4 at a0041f9](https://github.com/mtza
 - `b04e6f5` adds [local paging](../src/commonTest/kotlin/LocalPageTest.kt), including query restarts, retained cursors, edited windows, nested merges, invalidation and supersession.
 - `042a9ff` lets callers leave shared loads promptly. [Load tests](../src/commonTest/kotlin/LoadParityTest.kt) hold active work open while cancelling callers, including requests queued behind mutations, writes and the first page.
 - [298c587](https://github.com/mtzaquia/continuum/commit/298c587d86d22e8aaf9dfc4f6cb7faca644142cd) splits explicit loading, paging and mutation into independent capabilities. [Partition tests](../src/commonTest/kotlin/PartitionedTest.kt) check that narrower views share the same keyed instance. [Composition tests](../src/commonTest/kotlin/CompositionTest.kt) exercise combined capabilities and policy forwarding for direct and adapted custom sources. The [consumer matrix](../tests/api/check.gradle.kts) checks both permitted and rejected capabilities.
+- [b6e1f50](https://github.com/mtzaquia/continuum/commit/b6e1f50cfdba7b5f807b72ed2fc16a83b96b04e5) adds independent `Resetting` and makes all six Swift capabilities `Sendable`. [Partition tests](../src/commonTest/kotlin/PartitionedTest.kt) cover reset through a narrow view and concurrent refreshes in child coroutines. [Source ordering tests](../src/commonTest/kotlin/SourceOrderingTest.kt) verify that a failed reset propagates through the interface and restores the snapshot. Kotlin has no equivalent compile-time `Sendable` check for arbitrary implementations or payloads.
 
 ## Coverage by contract
 
@@ -20,7 +21,7 @@ The counts below refer to Swift test declarations. Kotlin groups related cases a
 | Swift suite | Count | Kotlin evidence |
 | --- | ---: | --- |
 | BucketTests | 80 | [Bucket](../src/commonTest/kotlin/BucketTest.kt), [Observation](../src/commonTest/kotlin/ObservationTest.kt) and [Partitioned](../src/commonTest/kotlin/PartitionedTest.kt) cover replay, recovery, nullable values, explicit reset and per-key identity. Loading, edits and paging also use the focused suites below. |
-| BucketTypeTests | 18 | [Collection parity](../src/commonTest/kotlin/CollectionParityTest.kt) checks duplicate handling, position versus key, reindexing and replacement. [Consumer compilation](../tests/api) checks read-only, mutable, local, snapshot, paginated and partitioned declarations. |
+| BucketTypeTests | 20 | [Collection parity](../src/commonTest/kotlin/CollectionParityTest.kt) checks duplicate handling, position versus key, reindexing and replacement. [Consumer compilation](../tests/api) checks all six capabilities on direct buckets and keyed partitions. |
 | LocalSourceTests | 34 | [Bucket](../src/commonTest/kotlin/BucketTest.kt), [Source ordering](../src/commonTest/kotlin/SourceOrderingTest.kt) and [Observation](../src/commonTest/kotlin/ObservationTest.kt) check canonical storage results, equal instances, explicit reads, invalidation and write consistency. |
 | FreshnessTests | 22 | [Load parity](../src/commonTest/kotlin/LoadParityTest.kt) and [Pagination](../src/commonTest/kotlin/PaginationTest.kt) use a controllable clock for unvalidated, fresh, expired and unlimited snapshots. Full commits renew validation. Edits and pages preserve it. |
 | MutationTests | 18 | [Mutation](../src/commonTest/kotlin/MutationTest.kt) and [Reconciliation](../src/commonTest/kotlin/ReconciliationTest.kt) cover typed plans, acknowledgment, server replacements, rollback, persistence failure and retry before page merge. |

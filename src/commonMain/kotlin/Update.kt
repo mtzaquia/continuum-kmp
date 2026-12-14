@@ -65,6 +65,12 @@ interface Mutating<in Operation> {
     suspend fun mutate(operation: Operation): MutationResult
 }
 
+/** Clear published state and pagination while keeping subscribers connected. */
+interface Resetting {
+    /** A custom store may retain data for the next load. Storage failures and cancellation propagate. */
+    suspend fun reset()
+}
+
 /** A named combination for properties that need both observation and paging. */
 interface PaginatedSource<out T> : Source<T>, Paginating
 

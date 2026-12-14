@@ -15,7 +15,7 @@ abstract class Bucket<T, Op, R : LoadingKind> internal constructor(
     local: LocalSource<T>,
     remote: RemoteSource<out T, *>?,
     private val plan: (Op) -> MutationPlan<T>,
-) : Source<T>, Mutating<Op>, AutoCloseable {
+) : Source<T>, Mutating<Op>, Resetting, AutoCloseable {
     private val state = BucketState(name, local, remote)
     private val loads = Loading(state)
     private val edits = Mutations(state, loads)
@@ -65,7 +65,7 @@ abstract class Bucket<T, Op, R : LoadingKind> internal constructor(
 
     internal suspend fun requestPage() = state.perform("next-page") { loads.next() }
     override suspend fun mutate(operation: Op): MutationResult = state.perform("mutate") { edits.run { plan(operation) } }
-    suspend fun reset() = state.perform("reset") { edits.reset() }
+    override suspend fun reset() = state.perform("reset") { edits.reset() }
 
     internal suspend fun loadForComposition(policy: CompositionLoadPolicy) = request(when (policy) {
         CompositionLoadPolicy.Automatic -> LoadPolicy.Automatic

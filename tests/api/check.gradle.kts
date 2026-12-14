@@ -4,7 +4,7 @@ import java.io.ByteArrayOutputStream
 fun capabilityMatrix() = buildString {
     appendLine("package consumer")
     appendLine("import com.mtzaquia.continuum.*")
-    for (capability in listOf("Source<*>", "LocalLoading", "RemoteLoading", "Paginating", "Mutating<String>")) {
+    for (capability in listOf("Source<*>", "LocalLoading", "RemoteLoading", "Paginating", "Mutating<String>", "Resetting")) {
         val name = capability.substringBefore("<")
         appendLine("private fun accept$name(value: $capability) {}")
     }
@@ -24,6 +24,7 @@ fun capabilityMatrix() = buildString {
                     accepts("RemoteLoading", kind.startsWith("Remote"))
                     accepts("Paginating", kind.endsWith("Paginated"))
                     accepts("Mutating", op == "String")
+                    accepts("Resetting", true)
                 }
                 for (receiver in listOf("direct", "byKey[1]")) {
                     fun call(expression: String, allowed: Boolean) {

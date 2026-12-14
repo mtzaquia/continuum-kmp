@@ -14,6 +14,7 @@ class PartitionedTest {
         val readers: Partitioned<String, Source<Boolean>> = options
         val refreshers: Partitioned<String, RemoteLoading> = options
         val editors: Partitioned<String, Mutating<Boolean>> = options
+        val resetters: Partitioned<String, Resetting> = options
         val loader = refreshers["A"]
         val editor = editors["A"]
         assertSame<Any>(loader, editor)
@@ -23,6 +24,31 @@ class PartitionedTest {
         loader.load(LoadPolicy.Local)
         assertTrue(readers["A"].value.get())
         assertFalse(readers["B"].isLoaded)
+        resetters["A"].reset()
+        assertFalse(readers["A"].isLoaded)
+        loader.load(LoadPolicy.Remote)
+        assertFalse(readers["A"].value.get())
+    }
+
+    @Test fun childCoroutinesCanRefreshDifferentPartitionsConcurrently() = scenario {
+        val started = List(2) { CompletableDeferred<Unit>() }
+        val feeds = Partitioned { id: Int ->
+            Bucket(remote = RemoteSource.snapshot {
+                started[id].complete(Unit)
+                started[1 - id].await()
+                listOf(id)
+            })
+        }
+        suspend fun <Feed> refresh(feed: Feed) where Feed : Source<List<Int>>, Feed : RemoteLoading {
+            feed.load(LoadPolicy.Remote)
+            assertEquals(listOf(0), feed.value.get())
+        }
+        val second: RemoteLoading = feeds[1]
+        coroutineScope {
+            launch(Dispatchers.Default) { refresh(feeds[0]) }
+            launch(Dispatchers.Default) { second.load(LoadPolicy.Remote) }
+        }
+        assertEquals(listOf(1), feeds[1].value.get())
     }
 
     @Test fun concurrentLookupsCreateOneBucketPerKey() = scenario {

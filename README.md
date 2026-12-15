@@ -101,13 +101,6 @@ refresh(refreshers["work"]) // Same instance as profiles["work"].
 resetters["personal"].reset()
 ```
 
-### Migrating explicit declarations
-
-- Replace `RemoteKind.None`, `Snapshot` and `Paginated` with `LoadingKind.Local`, `Remote` and `RemotePaginated` respectively.
-- Replace `UpdateSource` with `Source` for loadable consumers. For external composition inputs use `Input(update = state, load = ...)` instead of implementing `loadForComposition`.
-- Snapshot store callbacks now take `LocalWrite`. Page stores take `PaginatedLocalWrite`. Replace old clear handling with separate reset and removal policies.
-- Recompile consumers after upgrading. Composition and relationship parameters now accept `CompositionInput`, which covers both `Source` and `Input`. Existing `Input(source)` calls still work. Replace `input.zip(other)` with `input.combine(other)` and import `com.mtzaquia.continuum.combine`.
-
 ## Loading and persistence
 
 Every bucket owns one writable local source. The default uses the published value as its in-memory store. Pass a flow to `LocalSource.memory(invalidations = events)` to reset on each event. For persistent storage, return the actual committed value on write. Writes must be atomic, including on failure.

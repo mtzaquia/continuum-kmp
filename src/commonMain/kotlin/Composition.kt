@@ -61,9 +61,6 @@ class Input<out T> internal constructor(
         Signal(Update(Availability.Available(value), state.update.error), errors = state.errors)
     }, changes, load)
 
-    @Deprecated("Use combine for the latest values", ReplaceWith("combine(other)", "com.mtzaquia.continuum.combine"))
-    fun <U> zip(other: Input<U>): Input<Pair<T, U>> = combine(other)
-
     internal fun <U> pairWith(other: Input<U>): Input<Pair<T, U>> = Input({
         val a = read()
         val b = other.read()

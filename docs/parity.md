@@ -1,6 +1,6 @@
 # Kotlin compatibility with Continuum
 
-The current reference is [Swift main at b6e1f50](https://github.com/mtzaquia/continuum/tree/b6e1f50cfdba7b5f807b72ed2fc16a83b96b04e5), one commit after [3.0.0-beta.4](https://github.com/mtzaquia/continuum/tree/a0041f9c9db804c20b724672d74c7884838d13fa). The original review covered the public API, implementation, consumer guides and all 11 test suites in [3.0.0-beta.3](https://github.com/mtzaquia/continuum/tree/v3.0.0-beta.3).
+The current reference is [Swift 3.0.0-beta.5 at d923d1a](https://github.com/mtzaquia/continuum/tree/d923d1a2cb352ce578ae26b5863fc29387b23dc3). The release commit documents the capabilities introduced in `b6e1f50` and leaves the implementation and tests unchanged. The original review covered the public API, implementation, consumer guides and all 11 test suites in [3.0.0-beta.3](https://github.com/mtzaquia/continuum/tree/v3.0.0-beta.3).
 
 ## Changes since beta.3
 

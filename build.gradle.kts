@@ -1,3 +1,5 @@
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+
 plugins {
     kotlin("multiplatform") version "2.5.0"
     //noinspection AndroidGradlePluginVersion
@@ -9,6 +11,8 @@ kotlin {
         namespace = "com.mtzaquia.continuum"
         compileSdk = 37
         minSdk = 23
+        // Inline library calls must compile in apps targeting JVM 17.
+        compilerOptions { jvmTarget.set(JvmTarget.JVM_17) }
         withHostTest {}
     }
 

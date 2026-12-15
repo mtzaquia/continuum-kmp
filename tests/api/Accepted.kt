@@ -22,6 +22,7 @@ private suspend fun consumer(scope: CoroutineScope) {
     local.load(LoadPolicy.Local)
     val source: Source<String?> = local
     val value: String? = source.value.get()
+    val length: Availability<Int?> = source.value.map { it?.length }
     val failure: Throwable? = source.error
     val snapshot: Update<String?> = source.snapshots.value
     val nullable: Input<String?> = Input(local).optional()

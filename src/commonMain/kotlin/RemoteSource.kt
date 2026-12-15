@@ -47,18 +47,18 @@ class RemoteSource<T, R : LoadingKind.WithRemote> private constructor(
             RemoteSource(LoadingKind.Remote, staleAfter) { Response(load()) }
 
         fun <T, C : Any> initial(
-            staleAfter: Duration? = null,
             first: suspend () -> Page<T, C>,
+            staleAfter: Duration? = null,
             next: suspend (C) -> Page<T, C>,
         ) = RemoteSource(LoadingKind.RemotePaginated, staleAfter, pageFetch(first, next))
 
         /** Index ordinary list pages with the same selector on every fetch. */
         fun <ID, E, C : Any> identified(
             id: (E) -> ID,
-            staleAfter: Duration? = null,
             first: suspend () -> Page<List<E>, C>,
+            staleAfter: Duration? = null,
             next: suspend (C) -> Page<List<E>, C>,
-        ) = initial(staleAfter, { first().identifiedBy(id) }) { cursor -> next(cursor).identifiedBy(id) }
+        ) = initial({ first().identifiedBy(id) }, staleAfter) { cursor -> next(cursor).identifiedBy(id) }
     }
 }
 

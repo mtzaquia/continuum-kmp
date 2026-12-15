@@ -298,7 +298,7 @@ class LoadParityTest {
         var disk: Availability<Int> = Unavailable
         var calls = 0
         val bucket = Bucket(
-            remote = RemoteSource.initial(10.seconds, { Page(++calls, 7) }) { Page(it, null) },
+            remote = RemoteSource.initial({ Page(++calls, 7) }, staleAfter = 10.seconds) { Page(it) },
             local = PaginatedLocalSource.read({ disk }) { disk = it.payload; disk },
         )
         bucket.clock = TestTimeSource()
@@ -436,7 +436,7 @@ class LoadParityTest {
     @Test fun partitionedStoresAndClocksAreIndependentEvenWithSharedSources() = scenario {
         val time = TestTimeSource()
         var calls = 0
-        val source = RemoteSource.initial(10.seconds, { Page(listOf(++calls), 7) }) { Page(listOf(it), null) }
+        val source = RemoteSource.initial({ Page(listOf(++calls), 7) }, staleAfter = 10.seconds) { Page(listOf(it)) }
         val partitions = Partitioned { _: String -> Bucket(source).apply { clock = time } }
         val a = partitions["a"]
         val b = partitions["b"]

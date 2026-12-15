@@ -97,9 +97,9 @@ class LocalPageTest {
         data class Feed(val title: String, val rows: List<Int>)
         val events = MutableSharedFlow<Unit>()
         val query = LocalPageSource.initial(
-            invalidations = events,
+            { Page(Feed("first", listOf(1)), 2) },
             append = { current, page -> current.copy(rows = current.rows + page.rows) },
-            first = { Page(Feed("first", listOf(1)), 2) },
+            invalidations = events,
             next = { Page(Feed("next", listOf(it)), 3) },
         )
         Bucket(local = query).use { bucket ->

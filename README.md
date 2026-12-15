@@ -24,7 +24,7 @@ check(nickname.value.getOrElse { "guest" } == "guest")
 After `load()` returns, read `bucket.value` and `bucket.error`. A failed read, fetch or snapshot write sets `error` and keeps the last successful value available. The caller can retry with the appropriate load policy. Use `bucket.snapshots.value` to read both fields from one publication, or collect `snapshots` in a separate coroutine.
 
 ```kotlin
-val messages = Bucket(remote = RemoteSource.snapshot { listOf("hello") })
+val messages = Bucket(RemoteSource.snapshot { listOf("hello") })
 val observer = scope.launch {
     messages.snapshots.collect { update ->
         when (val value = update.value) {
@@ -93,7 +93,7 @@ A [Partitioned](src/commonMain/kotlin/Partitioned.kt) factory creates one stable
 
 ```kotlin
 val profiles = Partitioned { account: String ->
-    Bucket(remote = RemoteSource.snapshot { fetchProfile(account) })
+    Bucket(RemoteSource.snapshot { fetchProfile(account) })
 }
 val refreshers: Partitioned<String, RemoteLoading> = profiles
 val resetters: Partitioned<String, Resetting> = profiles
@@ -107,7 +107,7 @@ Every bucket owns one writable local source. The default uses the published valu
 
 ```kotlin
 val local = LocalSource.read(
-    read = { database.readProfile() },       // Availability<Profile>
+    database::readProfile, // Returns Availability<Profile>
     write = { request ->
         when (request) {
             is LocalWrite.Replace -> database.commitProfile(request.value)
@@ -115,10 +115,8 @@ val local = LocalSource.read(
         }
     },
 )
-val profile = Bucket(
-    local = local,
-    remote = RemoteSource.snapshot(staleAfter = 5.minutes) { api.profile() },
-)
+val remote = RemoteSource.snapshot(staleAfter = 5.minutes) { api.profile() }
+val profile = Bucket(remote, local)
 profile.load()
 ```
 
@@ -139,8 +137,8 @@ A forced refresh can supersede an in-flight page. Reserved writes finish before 
 A local query can supply pages directly. Return `Page(messages, cursor)` when another page is available and `Page(messages)` at exhaustion. A nullable cursor also works.
 
 ```kotlin
-val messages = Bucket(local = LocalPageSource.initial(
-    first = { database.messages(limit = 50) },
+val messages = Bucket(LocalPageSource.initial(
+    { database.messages(limit = 50) },
     next = { cursor -> database.messages(before = cursor, limit = 50) },
 ))
 messages.load()
@@ -158,11 +156,11 @@ Use a regular `List` to retain duplicates or an [IdentifiedList](src/commonMain/
 data class Post(val id: Int, val title: String)
 
 val pages = RemoteSource.identified(
-    id = Post::id,
-    first = { Page(listOf(Post(7, "Draft")), 2) },
+    Post::id,
+    { Page(listOf(Post(7, "Draft")), 2) },
     next = { Page(listOf(Post(7, "Published"))) },
 )
-val posts = Bucket(remote = pages)
+val posts = Bucket(pages)
 posts.load()
 posts.loadNext()
 check(posts[7].get().title == "Published")       // ID
@@ -205,7 +203,7 @@ For an indexed snapshot, edit one item by ID and optionally apply a server respo
 ```kotlin
 data class Rename(val id: Int, val title: String)
 
-val editable = Bucket(remote = pages) { op: Rename ->
+val editable = Bucket(pages) { op: Rename ->
     MutationPlan.updateItem(op.id, { it.copy(title = op.title) }) {
         RemoteOutcome.Updated(api.rename(op.id, op.title))
     }

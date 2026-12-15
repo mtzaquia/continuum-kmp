@@ -37,9 +37,9 @@ private suspend fun consumer(scope: CoroutineScope) {
     val single: Bucket<String?, Nothing, LoadingKind.Remote> = Bucket(remote = RemoteSource.snapshot { value })
     single.load(LoadPolicy.Remote)
 
-    val query = Bucket(local = LocalPageSource.initial(
-        first = { Page(listOf(1), 2) },
-        next = { Page(listOf(it), null) },
+    val query = Bucket(LocalPageSource.initial(
+        { Page(listOf(1), 2) },
+        next = { Page(listOf(it)) },
     ))
     val localLoader: LocalLoading = query
     localLoader.load(LoadPolicy.Automatic)
@@ -109,9 +109,7 @@ private suspend fun consumer(scope: CoroutineScope) {
     Bucket(nested, PaginatedLocalSource.memory { previous, page ->
         previous.copy(posts = previous.posts + page.posts)
     }).loadNext()
-    val list = Bucket(remote = RemoteSource.initial(
-        first = { Page(listOf(1), 2) }, next = { Page(listOf(it), null) },
-    ))
+    val list = Bucket(RemoteSource.initial({ Page(listOf(1), 2) }) { Page(listOf(it)) })
     val pagination: PaginationState = list.pagination
     val items: List<Int> = list.value.get()
     val inlineIndexed = Bucket(remote = RemoteSource.initial(
@@ -130,11 +128,11 @@ private suspend fun consumer(scope: CoroutineScope) {
     val editableList: RemotePaginatedBucket<List<Int>, Int> = inlineList
     val last = Page(listOf(Post(7, "last")))
     val feed = Bucket(remote = RemoteSource.identified(
-        id = Post::id, first = { Page(listOf(Post(7, "a")), "next") }, next = { last },
+        Post::id, { Page(listOf(Post(7, "a")), "next") }, next = { last },
     )) { op: Rename -> MutationPlan.updateItem(op.key) { it.copy(title = op.title) } }
     editFeed(feed)
     val offline = Bucket(local = LocalPageSource.identified(
-        Post::id, first = { Page(listOf(Post(7, "a")), 2) }, next = { last },
+        Post::id, { Page(listOf(Post(7, "a")), 2) }, next = { last },
     ))
     val item: Availability<Post> = offline[7]
 }

@@ -79,31 +79,31 @@ class LocalPageSource<T> private constructor(internal val local: LocalSource<T>)
     companion object {
         /** Append list pages in query order, retaining duplicates. */
         fun <E, C : Any> initial(
-            invalidations: Flow<*>? = null,
             first: suspend () -> Page<List<E>, C>,
+            invalidations: Flow<*>? = null,
             next: suspend (C) -> Page<List<E>, C>,
-        ) = initial(invalidations, { a, b -> a + b }, first, next)
+        ) = initial(first, { a, b -> a + b }, invalidations, next)
 
         /** Index ordinary list pages with the same selector on every query. */
         fun <ID, E, C : Any> identified(
             id: (E) -> ID,
-            invalidations: Flow<*>? = null,
             first: suspend () -> Page<List<E>, C>,
+            invalidations: Flow<*>? = null,
             next: suspend (C) -> Page<List<E>, C>,
-        ) = identified(invalidations, { first().identifiedBy(id) }) { cursor -> next(cursor).identifiedBy(id) }
+        ) = identified({ first().identifiedBy(id) }, invalidations) { cursor -> next(cursor).identifiedBy(id) }
 
         /** Merge repeated IDs in place using the first page's selector. */
         fun <ID, E, C : Any> identified(
-            invalidations: Flow<*>? = null,
             first: suspend () -> Page<IdentifiedList<ID, E>, C>,
+            invalidations: Flow<*>? = null,
             next: suspend (C) -> Page<IdentifiedList<ID, E>, C>,
-        ) = initial(invalidations, { a, b -> a.appending(b) }, first, next)
+        ) = initial(first, { a, b -> a.appending(b) }, invalidations, next)
 
         /** Supply the merge for a nested collection or custom snapshot. */
         fun <T, C : Any> initial(
-            invalidations: Flow<*>? = null,
-            append: (T, T) -> T,
             first: suspend () -> Page<T, C>,
+            append: (T, T) -> T,
+            invalidations: Flow<*>? = null,
             next: suspend (C) -> Page<T, C>,
         ): LocalPageSource<T> = LocalPageSource(
             LocalSource(invalidations = invalidations, append = append, query = pageFetch(first, next))

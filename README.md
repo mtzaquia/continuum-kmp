@@ -106,6 +106,7 @@ resetters["personal"].reset()
 - Replace `RemoteKind.None`, `Snapshot` and `Paginated` with `LoadingKind.Local`, `Remote` and `RemotePaginated` respectively.
 - Replace `UpdateSource` with `Source` for loadable consumers. For external composition inputs use `Input(update = state, load = ...)` instead of implementing `loadForComposition`.
 - Snapshot store callbacks now take `LocalWrite`. Page stores take `PaginatedLocalWrite`. Replace old clear handling with separate reset and removal policies.
+- Recompile consumers after upgrading. Composition and relationship parameters now accept `CompositionInput`, which covers both `Source` and `Input`. Existing `Input(source)` calls still work. Replace `input.zip(other)` with `input.combine(other)` and import `com.mtzaquia.continuum.combine`.
 
 ## Loading and persistence
 
@@ -226,11 +227,11 @@ Edits run in submission order. A failure before confirmation throws and rolls ba
 
 ## Derived values and relationships
 
-[Composition](src/commonMain/kotlin/Composition.kt) observes buckets, other compositions, `StateFlow` values and external `Source` implementations. Use a lifecycle-owned coroutine scope for lookups and collectors.
+[Composition](src/commonMain/kotlin/Composition.kt) accepts buckets, other compositions and external `Source` implementations directly. Wrap a `StateFlow` in `Input` to mix in changing preferences. Use a lifecycle-owned coroutine scope for lookups and collectors.
 
 ```kotlin
 val suffix = MutableStateFlow("posts")
-val summary = Composition(Input(posts), Input(suffix)) { items, label ->
+val summary = Composition(posts, Input(suffix)) { items, label ->
     "${items.size} $label"
 }
 summary.load(CompositionLoadPolicy.RemoteWhenAvailable)
@@ -239,8 +240,9 @@ summary.error?.let { println("Could not load the summary") }
 summary.close()
 ```
 
-Required inputs must be available before the transform runs. Use `optional()` to supply null when absent, `Input(source, loads = false)` for observation only and `Input.zip` for additional typed inputs. A load visits each shared source once per graph. Source and transform errors are grouped in `CompositionError` or mapped with `mapFailures`.
-`Input(source)` forwards composition policies to built-in buckets and compositions. A custom `Source` receives plain `load()` for every policy, even `CompositionLoadPolicy.Local`. To handle the policy explicitly, pass a `StateFlow<Update<T>>` and a callback.
+Required inputs must be available before the transform runs. Use `source.optional()` to supply null when absent and `Input(source, loads = false)` for observation only. For more than three inputs, group two with `a.combine(b)`. Either side can change while the other retains its latest value.
+
+A load visits each shared source once per graph. Source and transform errors are grouped in `CompositionError` or mapped with `mapFailures`. Built-in buckets and compositions receive the requested policy. A custom `Source` receives plain `load()` for every policy, even `CompositionLoadPolicy.Local`. To handle the policy explicitly, pass a `StateFlow<Update<T>>` and a callback.
 
 ```kotlin
 val input = Input(id = repository, update = repository.snapshots) { policy ->
@@ -251,7 +253,7 @@ val input = Input(id = repository, update = repository.snapshots) { policy ->
 Use the same object as `id` to share one load across inputs. Separate inputs load independently by default. A local policy alone cannot prevent network access in a custom callback or a relationship resolver.
 
 ```kotlin
-val resolved = Input(posts).resolving(scope, Post::id) { id -> api.comments(id) }
+val resolved = posts.resolving(scope, Post::id) { id -> api.comments(id) }
 val rows = Composition(resolved) { pair ->
     pair.root.map { post -> post.title to pair.related[post.id] }
 }
@@ -264,7 +266,7 @@ Close compositions when observation ends. Close a bucket to stop its background 
 
 ## Build and verify
 
-Use the Gradle wrapper with JDK 21 or later and Android SDK 37. The iOS tasks require Xcode and an ARM64 Mac.
+Use the Gradle wrapper with JDK 21 or later and Android SDK 37. The Android library targets JVM 17 bytecode so apps targeting JVM 17 can call its inline functions. The iOS tasks require Xcode and an ARM64 Mac.
 
 ```sh
 ./gradlew testAndroidHostTest assembleAndroidMain

@@ -37,7 +37,7 @@ data class Update<out T>(
 enum class CompositionLoadPolicy { Automatic, Local, RemoteWhenAvailable }
 
 /** Read and load a bucket or composition without exposing mutation or reset. */
-interface Source<out T> {
+interface Source<out T> : CompositionInput<T> {
     val snapshots: StateFlow<Update<T>>
     val value get() = snapshots.value.value
     val error get() = snapshots.value.error

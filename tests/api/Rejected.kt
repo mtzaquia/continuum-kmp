@@ -35,6 +35,8 @@ private suspend fun invalid() {
     val wrongLoader: RemoteLoading = Bucket(query) // reject
     val wrongRemote: LocalLoading = paged // reject
     val derived = Composition(Input(local)) { it }
+    Composition(local, snapshot) { a: String, b: Int -> a + b } // reject
+    Composition(local, snapshot) { a, b -> a + b }.reset() // reject
     val noPages: Paginating = derived // reject
     val noRefresh: RemoteLoading = derived // reject
     val noLocal: LocalLoading = derived // reject

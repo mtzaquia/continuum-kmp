@@ -8,11 +8,11 @@ import kotlinx.coroutines.flow.MutableStateFlow
 data class ResolvedSnapshot<out Root, ID, out Related>(val root: Root, val related: Map<ID, Related>)
 
 /** The supplied scope owns observation and lookups, independently of any one load caller. */
-fun <Item, Root : Collection<Item>, ID, Related> Input<Root>.resolving(
+fun <Item, Root : Collection<Item>, ID, Related> CompositionInput<Root>.resolving(
     scope: CoroutineScope,
     id: (Item) -> ID,
     resolve: suspend (ID) -> Related,
-): Input<ResolvedSnapshot<Root, ID, Related>> = Relationship(this, scope, id, resolve).input()
+): Input<ResolvedSnapshot<Root, ID, Related>> = Relationship(asInput(), scope, id, resolve).input()
 
 private class Lookup<T> {
     lateinit var task: Job

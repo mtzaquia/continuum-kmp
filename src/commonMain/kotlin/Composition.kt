@@ -33,20 +33,38 @@ internal class LoadSession(val policy: CompositionLoadPolicy) {
     }
 }
 
-class Input<T> internal constructor(
+/** A source or an explicit adapter that a [Composition] can observe and load. */
+sealed interface CompositionInput<out T>
+
+internal fun <T> CompositionInput<T>.asInput(): Input<T> = when (this) {
+    is Input<T> -> this
+    is Source<T> -> Input(this)
+}
+
+/** Supply null when the source is unavailable, while preserving any load error. */
+fun <T> Source<T>.optional(): Input<T?> = Input(this).optional()
+
+/** Pair the latest available values. A change to either side can update the pair. */
+fun <T, U> CompositionInput<T>.combine(other: CompositionInput<U>): Input<Pair<T, U>> =
+    asInput().pairWith(other.asInput())
+
+class Input<out T> internal constructor(
     internal val read: () -> Signal<T>,
     internal val changes: Flow<*>,
     internal val load: suspend (LoadSession) -> Unit,
-) {
+) : CompositionInput<T> {
     constructor(state: StateFlow<T>) : this({ Signal(Update(Availability.Available(state.value))) }, state, {})
 
     fun optional(): Input<T?> = Input({
         val state = read()
-        val value = (state.update.value as? Availability.Available)?.value
+        val value = state.update.value.getOrNull()
         Signal(Update(Availability.Available(value), state.update.error), errors = state.errors)
     }, changes, load)
 
-    fun <U> zip(other: Input<U>): Input<Pair<T, U>> = Input({
+    @Deprecated("Use combine for the latest values", ReplaceWith("combine(other)", "com.mtzaquia.continuum.combine"))
+    fun <U> zip(other: Input<U>): Input<Pair<T, U>> = combine(other)
+
+    internal fun <U> pairWith(other: Input<U>): Input<Pair<T, U>> = Input({
         val a = read()
         val b = other.read()
         val first = a.update.value
@@ -146,22 +164,23 @@ class Composition<T> private constructor(
 
     companion object {
         operator fun <A, T> invoke(
-            input: Input<A>,
+            input: CompositionInput<A>,
             mapFailures: (List<Throwable>) -> Throwable = ::CompositionError,
             transform: (A) -> T,
         ): Composition<T> {
+            val bound = input.asInput()
             var previous: Signal<A>? = null
             var cached: Signal<T>? = null
-            return Composition(input) {
-                var state = input.read()
+            return Composition(bound) {
+                var state = bound.read()
                 if (state == previous) return@Composition checkNotNull(cached)
                 // A background publication can land between sibling reads. Confirm the
                 // combined sample before invoking user code. Under continuous changes,
                 // keep the last result and let the next invalidation drive evaluation.
                 if (state.idleInputs.size > 1) {
-                    val second = input.read()
+                    val second = bound.read()
                     if (state != second) {
-                        if (second != input.read()) return@Composition cached ?: Signal(Update())
+                        if (second != bound.read()) return@Composition cached ?: Signal(Update())
                         state = second
                         if (state == previous) return@Composition checkNotNull(cached)
                     }
@@ -182,15 +201,15 @@ class Composition<T> private constructor(
         }
 
         operator fun <A, B, T> invoke(
-            a: Input<A>, b: Input<B>,
+            a: CompositionInput<A>, b: CompositionInput<B>,
             mapFailures: (List<Throwable>) -> Throwable = ::CompositionError,
             transform: (A, B) -> T,
-        ) = invoke(a.zip(b), mapFailures) { (x, y) -> transform(x, y) }
+        ) = invoke(a.combine(b), mapFailures) { (x, y) -> transform(x, y) }
 
         operator fun <A, B, C, T> invoke(
-            a: Input<A>, b: Input<B>, c: Input<C>,
+            a: CompositionInput<A>, b: CompositionInput<B>, c: CompositionInput<C>,
             mapFailures: (List<Throwable>) -> Throwable = ::CompositionError,
             transform: (A, B, C) -> T,
-        ) = invoke(a.zip(b), c, mapFailures) { (x, y), z -> transform(x, y, z) }
+        ) = invoke(a.combine(b), c, mapFailures) { (x, y), z -> transform(x, y, z) }
     }
 }

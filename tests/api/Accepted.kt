@@ -95,6 +95,12 @@ private suspend fun consumer(scope: CoroutineScope) {
     }
     val relation = Input(indexed).resolving(scope, Post::id) { it.toString() }
     Composition(relation, nullable) { pair, title -> pair.root.filter { it.title == title } }.close()
+    val joined = view.resolving(scope, Post::id) { it.toString() }
+    Composition(view, source.optional(), joined) { posts, title, pair ->
+        posts.filter { it.title == title && it.id in pair.related }
+    }.close()
+    Composition(view.combine(source)) { (posts, title) -> posts.count { it.title == title } }.close()
+    Composition(view, counter) { posts, limit -> posts.take(limit) }.close()
 
     val nested = RemoteSource.initial(
         first = { Page(Screen(listOf(position), "first"), 2) },

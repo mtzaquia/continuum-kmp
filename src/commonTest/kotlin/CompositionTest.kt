@@ -6,6 +6,22 @@ import kotlinx.coroutines.flow.*
 import kotlin.test.*
 
 class CompositionTest {
+    @Test fun combinedInputsReuseTheLatestValueOnEitherSide() = scenario {
+        val count = Bucket(LocalSource.memory(1)) { value: Int -> MutationPlan.updateValue { value } }
+        val label = MutableStateFlow("new")
+        Composition(count.combine(Input(label))) { (n, text) -> "$n $text" }.use { summary ->
+            assertEquals("1 new", summary.value.get())
+            count.mutate(2)
+            summary.snapshots.first { it.value == Available("2 new") }
+            count.mutate(3)
+            summary.snapshots.first { it.value == Available("3 new") }
+            label.value = "read"
+            summary.snapshots.first { it.value == Available("3 read") }
+            count.reset()
+            summary.snapshots.first { it.idle }
+        }
+    }
+
     @Test fun sourcesExposeLoadingObservationAndIndexedLookup() = scenario {
         val pages = RemoteSource.initial(
             first = { Page(IdentifiedList(listOf("one"), String::length), 2) },
@@ -59,9 +75,9 @@ class CompositionTest {
                     })
                 }
             }
-            Composition(Input(custom)) { it }.use {
+            Composition(custom, Input(custom)) { a, b -> a + b }.use {
                 it.load(policy)
-                assertEquals(1, it.value.get())
+                assertEquals(2, it.value.get())
                 assertTrue(policies.isEmpty())
             }
             val input = Input(id = custom, update = custom.snapshots, load = custom::load)
@@ -89,7 +105,7 @@ class CompositionTest {
         val currency = MutableStateFlow("EUR")
         val profile = Bucket(LocalSource.memory("me"))
         val nickname = Bucket<String?>()
-        Composition(Input(profile), Input(nickname).optional(), Input(currency)) { name, nick, code ->
+        Composition(profile, nickname.optional(), Input(currency)) { name, nick, code ->
             "${nick ?: name} $code"
         }.use { result ->
             assertEquals("me EUR", result.value.get())
@@ -115,7 +131,7 @@ class CompositionTest {
             snapshots.value = Update(Available(policies.size))
         }
         Composition(input()) { it * 2 }.use { child ->
-            Composition(input(), Input(child)) { a, b -> a + b }.use { parent ->
+            Composition(input(), child) { a, b -> a + b }.use { parent ->
                 assertFalse(parent.isLoaded)
                 parent.load(CompositionLoadPolicy.RemoteWhenAvailable)
                 assertEquals(3, parent.value.get())
@@ -174,7 +190,7 @@ class CompositionTest {
             val root = Bucket(remote = RemoteSource.snapshot { listOf(1, 2, 1) })
             val calls = mutableListOf<Int>()
             var fail = true
-            val joined = Input(root).resolving(owner, { it }) {
+            val joined = root.resolving(owner, { it }) {
                 calls += it
                 check(it != 2 || !fail) { "missing" }
                 "user$it"

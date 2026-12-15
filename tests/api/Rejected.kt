@@ -7,6 +7,9 @@ private suspend fun invalid() {
     val snapshot = Bucket(remote = RemoteSource.snapshot { 1 })
     val remote = RemoteSource.initial(first = { Page(1, "key") }, next = { Page(2, null) })
     val pages = RemoteSource.initial(first = { Page(listOf(1), 1) }, next = { Page(listOf(it), null) })
+    val byId = RemoteSource.identified(id = String::length, first = { Page(listOf("a"), 1) }, next = { Page(listOf("b")) })
+    Bucket(byId) { key: String -> MutationPlan.updateItem(key) { it } } // reject
+    val wrongCursor: Page<Int, String> = Page(1, 2) // reject
     val paged = Bucket(pages)
     val query = LocalPageSource.initial(first = { Page(listOf(1), 2) }) { Page(listOf(it), null) }
     Bucket(local = query, remote = pages) // reject

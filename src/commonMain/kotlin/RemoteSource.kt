@@ -23,7 +23,13 @@ sealed interface LoadPolicy {
 }
 
 data class PaginationState(val isLoadingNextPage: Boolean = false, val hasNextPage: Boolean = false)
-data class Page<T, C : Any>(val value: T, val next: C?)
+data class Page<T, out C : Any>(val value: T, val next: C?)
+
+/** A final page, usable with any cursor type. */
+fun <T> Page(value: T): Page<T, Nothing> = Page(value, null)
+
+internal fun <ID, E, C : Any> Page<List<E>, C>.identifiedBy(id: (E) -> ID) =
+    Page(IdentifiedList(value, id), next)
 
 internal typealias Fetch<T> = suspend () -> Response<T>
 internal data class Response<out T>(val value: T, val next: Fetch<T>? = null)
@@ -45,6 +51,14 @@ class RemoteSource<T, R : LoadingKind.WithRemote> private constructor(
             first: suspend () -> Page<T, C>,
             next: suspend (C) -> Page<T, C>,
         ) = RemoteSource(LoadingKind.RemotePaginated, staleAfter, pageFetch(first, next))
+
+        /** Index ordinary list pages with the same selector on every fetch. */
+        fun <ID, E, C : Any> identified(
+            id: (E) -> ID,
+            staleAfter: Duration? = null,
+            first: suspend () -> Page<List<E>, C>,
+            next: suspend (C) -> Page<List<E>, C>,
+        ) = initial(staleAfter, { first().identifiedBy(id) }) { cursor -> next(cursor).identifiedBy(id) }
     }
 }
 

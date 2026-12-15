@@ -85,9 +85,9 @@ Every bucket implements `Resetting`. A session can hold a `List<Resetting>` cont
 | `LocalSource.memory` or `read` | `LocalBucket<T, Op>` | None |
 | `LocalPageSource.initial` or `identified` | `LocalPaginatedBucket<T, Op>` | Local query |
 | `RemoteSource.snapshot` | `RemoteBucket<T, Op>` | None |
-| `RemoteSource.initial` | `RemotePaginatedBucket<T, Op>` | Remote feed |
+| `RemoteSource.initial` or `identified` | `RemotePaginatedBucket<T, Op>` | Remote feed |
 
-Prefer inference for the owner. Widening a declaration to `Bucket<T, Op, LoadingKind.RemotePaginated>` preserves the policy and paging extension calls but hides the `RemoteLoading` and `Paginating` interfaces from the compiler.
+Prefer inference for the owner. For an explicit type, use the concrete type in the table or `PaginatedSource<T>` for an observing feed. Widening to `Bucket<T, Op, LoadingKind.RemotePaginated>` preserves the policy and paging extension calls but hides the `RemoteLoading` and `Paginating` interfaces from the compiler.
 
 A [Partitioned](src/commonMain/kotlin/Partitioned.kt) factory creates one stable instance per key. Each bucket loads and resets independently. Keys remain retained for the container's lifetime.
 
@@ -142,7 +142,7 @@ A forced refresh can supersede an in-flight page. Reserved writes finish before 
 
 ## Pagination and indexed snapshots
 
-A local query can supply pages directly. Each query returns a `Page<List<Message>, Cursor>` with a null next cursor at exhaustion.
+A local query can supply pages directly. Return `Page(messages, cursor)` when another page is available and `Page(messages)` at exhaustion. A nullable cursor also works.
 
 ```kotlin
 val messages = Bucket(local = LocalPageSource.initial(
@@ -158,14 +158,15 @@ Automatic loads reuse the accumulated rows. Both explicit local loads and `Compo
 
 A local query and a remote fetch cannot both own a cursor. When a remote feed owns the cursor, use `PaginatedLocalSource` to cache its pages.
 
-Use a regular `List` to retain duplicates or an [IdentifiedList](src/commonMain/kotlin/IdentifiedList.kt) for stable IDs. Read-only buckets can infer indexed pages inline. For an editable remote feed, declare the source separately. Inlining an identified list and a mutation handler together can make the list and indexed overloads ambiguous.
+Use a regular `List` to retain duplicates or an [IdentifiedList](src/commonMain/kotlin/IdentifiedList.kt) for stable IDs. Both `RemoteSource.identified` and `LocalPageSource.identified` accept ordinary list pages and a single ID selector.
 
 ```kotlin
 data class Post(val id: Int, val title: String)
 
-val pages = RemoteSource.initial(
-    first = { Page(IdentifiedList(listOf(Post(7, "Draft")), Post::id), 2) },
-    next = { Page(IdentifiedList(listOf(Post(7, "Published")), Post::id), null) },
+val pages = RemoteSource.identified(
+    id = Post::id,
+    first = { Page(listOf(Post(7, "Draft")), 2) },
+    next = { Page(listOf(Post(7, "Published"))) },
 )
 val posts = Bucket(remote = pages)
 posts.load()
@@ -175,6 +176,8 @@ check(posts.value.get()[0].title == "Published") // Position
 ```
 
 Repeated IDs retain their first position and take their latest value. Use `items.lookup(id)` or `bucket[id]` for availability-aware lookup, including nullable items. `items.byId(id)` is a nullable convenience.
+
+You can also pass the source inline to an editable bucket. If the ID selector and edit key disagree, Kotlin can infer a common supertype. Declaring `val pages` separately as above fixes the ID type before the compiler checks the edit. For loaders that already return indexed pages, use `RemoteSource.initial` or `LocalPageSource.identified` without a selector.
 
 The first remote page establishes freshness. Later pages advance the cursor without renewing that interval. `loadNext()` waits for an automatic initial load or a remote refresh, then checks the cursor. A failed initial load leaves no cursor, so the page caller gets `InitialPageNotLoaded`. A failed refresh leaves an existing cursor usable. After exhaustion, `loadNext()` returns immediately.
 

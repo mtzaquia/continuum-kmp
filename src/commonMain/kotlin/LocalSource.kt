@@ -84,6 +84,14 @@ class LocalPageSource<T> private constructor(internal val local: LocalSource<T>)
             next: suspend (C) -> Page<List<E>, C>,
         ) = initial(invalidations, { a, b -> a + b }, first, next)
 
+        /** Index ordinary list pages with the same selector on every query. */
+        fun <ID, E, C : Any> identified(
+            id: (E) -> ID,
+            invalidations: Flow<*>? = null,
+            first: suspend () -> Page<List<E>, C>,
+            next: suspend (C) -> Page<List<E>, C>,
+        ) = identified(invalidations, { first().identifiedBy(id) }) { cursor -> next(cursor).identifiedBy(id) }
+
         /** Merge repeated IDs in place using the first page's selector. */
         fun <ID, E, C : Any> identified(
             invalidations: Flow<*>? = null,

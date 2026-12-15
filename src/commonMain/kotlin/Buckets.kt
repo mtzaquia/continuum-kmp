@@ -51,6 +51,10 @@ fun <T, Op> Bucket(
 fun <E> Bucket(remote: RemoteSource<out List<E>, LoadingKind.RemotePaginated>, name: String = "Bucket") =
     RemotePaginatedBucket<List<E>, Nothing>(name, PaginatedLocalSource.list(), remote) { it }
 
+// An inline page lambda can also fit IdentifiedList. Refine the candidates
+// using the edit plan and prefer the indexed overload when both still fit.
+@OptIn(kotlin.experimental.ExperimentalTypeInference::class)
+@OverloadResolutionByLambdaReturnType
 fun <E, Op> Bucket(
     remote: RemoteSource<List<E>, LoadingKind.RemotePaginated>,
     name: String = "Bucket",

@@ -62,6 +62,36 @@ class CollectionParityTest {
         }
     }
 
+    @Test fun inlineEditablePagesKeepTheIndexEvenForWholeSnapshotEdits() = scenario {
+        val bucket = Bucket(remote = RemoteSource.initial(
+            first = { Page(IdentifiedList(cards, Card::id), 2) },
+            next = { Page(IdentifiedList(listOf(Card(it, 30)), Card::id), null) },
+        )) { card: Card -> MutationPlan.update { Available(it.appending(listOf(card))) } }
+        bucket.load()
+        bucket.loadNext()
+        assertEquals(30, bucket[2].get().code)
+        bucket.mutate(Card(1, 40))
+        assertEquals(listOf(Card(1, 40), Card(2, 30)), bucket.value.get())
+    }
+
+    @Test fun bothPageProvidersCanIndexOrdinaryListsWithOneSelector() = scenario {
+        val first = suspend { Page(cards, "next") }
+        val next: suspend (String) -> Page<List<Card>, String> = { cursor ->
+            assertEquals("next", cursor)
+            Page(listOf(Card(3, 10), Card(4, 30)))
+        }
+        val local = Bucket(local = LocalPageSource.identified(Card::code, first = first, next = next))
+        val remote = Bucket(remote = RemoteSource.identified(Card::code, first = first, next = next))
+        for (feed in listOf<PaginatedSource<IdentifiedList<Int, Card>>>(local, remote)) {
+            feed.load()
+            assertEquals(1, feed[10].get().id)
+            feed.loadNext()
+            assertEquals(listOf(10, 20, 30), feed.value.get().ids)
+            assertEquals(3, feed[10].get().id)
+            assertFalse(feed.pagination.hasNextPage)
+        }
+    }
+
     @Test fun paginatedStoreReceivesEachWriteKindAndOwnsMergedValues() = scenario {
         val changes = mutableListOf<PaginatedLocalWrite<List<Int>>>()
         var disk: Availability<List<Int>> = Unavailable

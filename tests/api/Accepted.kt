@@ -104,4 +104,22 @@ private suspend fun consumer(scope: CoroutineScope) {
         next = { Page(IdentifiedList(listOf(Post(7, it)), Post::id), null) },
     ))
     val inlinePost: Availability<Post> = inlineIndexed[7]
+    val inlineEditable = Bucket(remote = RemoteSource.initial(
+        first = { Page(IdentifiedList(listOf(Post(7, "a")), Post::id), "cursor") },
+        next = { Page(IdentifiedList(listOf(Post(7, it)), Post::id), null) },
+    )) { op: Rename -> MutationPlan.updateItem(op.key) { it.copy(title = op.title) } }
+    editFeed(inlineEditable)
+    val inlineList = Bucket(remote = RemoteSource.initial(
+        first = { Page(listOf(1), 2) }, next = { Page(listOf(it), null) },
+    )) { n: Int -> MutationPlan.update { Availability.Available(it + n) } }
+    val editableList: RemotePaginatedBucket<List<Int>, Int> = inlineList
+    val last = Page(listOf(Post(7, "last")))
+    val feed = Bucket(remote = RemoteSource.identified(
+        id = Post::id, first = { Page(listOf(Post(7, "a")), "next") }, next = { last },
+    )) { op: Rename -> MutationPlan.updateItem(op.key) { it.copy(title = op.title) } }
+    editFeed(feed)
+    val offline = Bucket(local = LocalPageSource.identified(
+        Post::id, first = { Page(listOf(Post(7, "a")), 2) }, next = { last },
+    ))
+    val item: Availability<Post> = offline[7]
 }

@@ -13,13 +13,13 @@ The examples use `com.mtzaquia.continuum.*`. Call suspending operations from a c
 ```kotlin
 val nickname = Bucket(LocalSource.memory<String?>(initialValue = null))
 check(nickname.isLoaded)
-check(nickname.value.get() == null)
+check(nickname.value.getOrElse { "guest" } == null)
 
 nickname.reset()
-check(nickname.value == Availability.Unavailable)
+check(nickname.value.getOrElse { "guest" } == "guest")
 ```
 
-[Availability](src/commonMain/kotlin/Update.kt) distinguishes a successful nullable result from a missing snapshot. Calling `get()` on an unavailable value throws `UnavailableException`. A seed becomes the first value. Reset clears it permanently for that bucket.
+[Availability](src/commonMain/kotlin/Update.kt) distinguishes a successful nullable result from a missing snapshot. Use `getOrElse` for a fallback only when unavailable, `getOrNull()` when either case can be null, and `get()` to throw `UnavailableException` on a missing value. A seed becomes the first value. Reset clears it permanently for that bucket.
 
 After `load()` returns, read `bucket.value` and `bucket.error`. A failed read, fetch or snapshot write sets `error` and keeps the last successful value available. The caller can retry with the appropriate load policy. Use `bucket.snapshots.value` to read both fields from one publication, or collect `snapshots` in a separate coroutine.
 
@@ -196,6 +196,18 @@ Use `PaginatedLocalSource.read` for a custom page store. Handle `PaginatedLocalW
 
 ## Typed mutations
 
+Use `updateValue` for a simple transform of an available snapshot. A nullable result stays available. Use `update` to return an explicit `Availability` when an edit can remove the snapshot.
+
+```kotlin
+val counter = Bucket(LocalSource.memory(0)) { delta: Int ->
+    MutationPlan.updateValue { it + delta }
+}
+counter.mutate(2)
+check(counter.value.get() == 2)
+```
+
+For an indexed snapshot, edit one item by ID and optionally apply a server response.
+
 ```kotlin
 data class Rename(val id: Int, val title: String)
 
@@ -208,7 +220,7 @@ editable.load()
 val result = editable.mutate(Rename(7, "New title"))
 ```
 
-[Mutation plans](src/commonMain/kotlin/MutationPlan.kt) support `noChange`, optimistic `update` and `updateItem`, plus endpoint-first `remote` and `remoteItem`. A whole-snapshot edit returns `Availability`, so it can clear the snapshot. An endpoint can acknowledge an optimistic edit or supply its replacement. Remote-first edits use `MutationApplication.NoChange` or `MutationApplication.Update`.
+[Mutation plans](src/commonMain/kotlin/MutationPlan.kt) support `noChange`, optimistic `updateValue`, `update` and `updateItem`, plus endpoint-first `remote` and `remoteItem`. An endpoint can acknowledge an optimistic edit or supply its replacement. Remote-first edits use `MutationApplication.NoChange` or `MutationApplication.Update`.
 
 Edits run in submission order. A failure before confirmation throws and rolls back the prior publication and any successful optimistic write. Mutation failures never replace a load error. A confirmed edit stays visible if persistence fails. Handle `MutationResult.CompletedWithPersistenceFailure` without resubmitting the edit. Explicit local reads still run but cannot overwrite the unsaved confirmation. Paging retries that write before merging another page. Reset supersedes older work, and a failed reset restores the committed value, error, freshness and cursor.
 

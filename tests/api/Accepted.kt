@@ -18,6 +18,14 @@ private suspend fun <Feed> editFeed(feed: Feed)
 }
 
 private suspend fun consumer(scope: CoroutineScope) {
+    val counter = Bucket(LocalSource.memory(0)) { delta: Int -> MutationPlan.updateValue { it + delta } }
+    counter.mutate(1)
+    val count: Int = counter.value.getOrElse { 0 }
+    val optionalCount: Int? = counter.value.getOrNull()
+    val changed = Bucket(LocalSource.memory("draft")) { title: String ->
+        MutationPlan.updateValue({ title }) { RemoteOutcome.Updated(title.trim()) }
+    }
+    changed.mutate(" edited ")
     val local: Bucket<String?, Nothing, LoadingKind.Local> = Bucket(LocalSource.memory(initialValue = null))
     local.load(LoadPolicy.Local)
     val source: Source<String?> = local

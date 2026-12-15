@@ -27,6 +27,18 @@ class MutationPlan<T> private constructor(internal val run: suspend MutationExec
     companion object {
         fun <T> noChange() = MutationPlan<T> { MutationResult.Completed }
 
+        /** Transform the current value without removing it. A nullable result stays available. */
+        fun <T> updateValue(edit: (T) -> T): MutationPlan<T> = update { Availability.Available(edit(it)) }
+
+        /** Apply an optimistic value and let the server acknowledge or replace it. */
+        fun <T> updateValue(
+            edit: (T) -> T,
+            remote: suspend () -> RemoteOutcome<T>,
+        ): MutationPlan<T> = optimistic(remote) { current: T ->
+            Edit(Availability.Available(edit(current))) { _, response -> Availability.Available(response) }
+        }
+
+        /** Use [Availability.Unavailable] to remove the stored value explicitly. */
         fun <T> update(edit: (T) -> Availability<T>) = update(edit, null)
 
         fun <T> update(
@@ -41,8 +53,8 @@ class MutationPlan<T> private constructor(internal val run: suspend MutationExec
             edit: (Item) -> Item,
             remote: (suspend () -> RemoteOutcome<Item>)?,
         ) = optimistic(remote) { items: IdentifiedList<ID, Item> ->
-            val item = items.lookup(id) as? Availability.Available ?: return@optimistic null
-            val replacement = edit(item.value)
+            val item = items.lookup(id).getOrElse { return@optimistic null }
+            val replacement = edit(item)
             val newId = items.id(replacement)
             Edit(Availability.Available(items.replacing(id, replacement))) { stored, response ->
                 stored.map { it.replacing(newId, response) }
@@ -96,8 +108,8 @@ class MutationPlan<T> private constructor(internal val run: suspend MutationExec
             operation: suspend () -> R,
             apply: (Item, R) -> MutationApplication<Item>,
         ): MutationPlan<IdentifiedList<ID, Item>> = remote(operation) { items, result ->
-            val item = items.lookup(id) as? Availability.Available ?: return@remote MutationApplication.NoChange
-            when (val change = apply(item.value, result)) {
+            val item = items.lookup(id).getOrElse { return@remote MutationApplication.NoChange }
+            when (val change = apply(item, result)) {
                 MutationApplication.NoChange -> MutationApplication.NoChange
                 is MutationApplication.Update -> MutationApplication.Update(
                     Availability.Available(items.replacing(id, change.value))

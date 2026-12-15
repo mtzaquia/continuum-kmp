@@ -7,6 +7,33 @@ import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TestTimeSource
 
 class MutationTest {
+    @Test fun nullableValueEditsPreserveAvailableNullAndOnlyDefaultAfterReset() = scenario {
+        val bucket = Bucket(LocalSource.memory<String?>("before")) { value: String? ->
+            MutationPlan.updateValue { value }
+        }
+        bucket.mutate(null)
+        assertTrue(bucket.isLoaded)
+        assertNull(bucket.value.getOrNull())
+        assertNull(bucket.value.getOrElse { error("Already loaded") })
+        bucket.reset()
+        assertEquals("absent", bucket.value.getOrElse { "absent" })
+        assertNull(bucket.value.getOrNull())
+    }
+
+    @Test fun valueEditsAcceptNullableConfirmationAndRollBackRejections() = scenario {
+        val bucket = Bucket(LocalSource.memory<String?>("before")) { edit: String ->
+            MutationPlan.updateValue({ edit }) {
+                if (edit == "fail") error("rejected")
+                RemoteOutcome.Updated(null)
+            }
+        }
+        bucket.mutate("submitted")
+        assertEquals(Available(null), bucket.value)
+        assertFailsWith<IllegalStateException> { bucket.mutate("fail") }
+        assertEquals(Available(null), bucket.value)
+        assertNull(bucket.error)
+    }
+
     @Test fun rejectedEditRestoresSeparateStoredAndPublishedValues() = scenario {
         var disk: Availability<Int> = Available(1)
         val writes = mutableListOf<Availability<Int>>()

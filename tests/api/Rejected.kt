@@ -85,6 +85,8 @@ private suspend fun invalid() {
     val wrong: Availability<String> = indexed[1] // reject
     val mixed: Update<Int> = text // reject
     MutationPlan.update<Int> { "wrong" } // reject
+    MutationPlan.updateValue<Int> { null } // reject
+    MutationPlan.updateValue<Int> { Availability.Unavailable } // reject
     RemoteSource.initial<Int, String>(first = { Page(1, 2) }, next = { Page(1, null) }) // reject
     mutable.reset("key") // reject
     local.loadForComposition(CompositionLoadPolicy.Local) // reject

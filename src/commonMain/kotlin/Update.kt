@@ -8,15 +8,21 @@ sealed class Availability<out T> {
 
     val isAvailable get() = this is Available
 
-    fun get(): T = when (this) {
-        Unavailable -> throw UnavailableException()
-        is Available -> value
-    }
+    /** Returns null for both an unavailable snapshot and an available null. */
+    fun getOrNull(): T? = getOrElse { null }
+
+    fun get(): T = getOrElse { throw UnavailableException() }
 
     inline fun <R> map(transform: (T) -> R): Availability<R> = when (this) {
         Unavailable -> Unavailable
         is Available -> Available(transform(value))
     }
+}
+
+/** Evaluate [defaultValue] only when unavailable. An available null passes through. */
+inline fun <T> Availability<T>.getOrElse(defaultValue: () -> T): T = when (this) {
+    Availability.Unavailable -> defaultValue()
+    is Availability.Available -> value
 }
 
 class UnavailableException : NoSuchElementException("Snapshot unavailable")

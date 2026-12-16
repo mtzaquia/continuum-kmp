@@ -2,7 +2,7 @@
 
 Continuum shares a current snapshot between readers. A bucket can read local storage, refresh from a service, page through results and apply typed edits. Observers stay subscribed across load failures and resets.
 
-This Kotlin port tracks [Continuum](https://github.com/mtzaquia/continuum). The implementation and tests live in `commonMain` and `commonTest`. Gradle targets Android and Kotlin/Native for ARM64 iOS devices and simulators. Swift export and Swift packages are outside this project's current scope.
+This Kotlin port tracks [Continuum](https://github.com/mtzaquia/continuum). The implementation and tests live in `commonMain` and `commonTest`. Gradle targets Android, the JVM, and Kotlin/Native for ARM64 iOS devices and simulators. Swift export and Swift packages are outside this project's current scope.
 
 The [compatibility review](docs/parity.md) identifies the exact Swift revision, maps each Swift suite to the Kotlin tests and explains the differences in observation, lifetime and diagnostics.
 
@@ -257,10 +257,11 @@ Close compositions when observation ends. Close a bucket to stop its background 
 
 ## Build and verify
 
-Use the Gradle wrapper with JDK 21 or later and Android SDK 37. The Android library targets JVM 17 bytecode so apps targeting JVM 17 can call its inline functions. The iOS tasks require Xcode and an ARM64 Mac.
+Use the Gradle wrapper with JDK 21 or later and Android SDK 37. The Android and JVM libraries target JVM 17 bytecode so apps targeting JVM 17 can call their inline functions. The iOS tasks require Xcode and an ARM64 Mac.
 
 ```sh
 ./gradlew testAndroidHostTest assembleAndroidMain
+./gradlew jvmTest
 ./gradlew iosSimulatorArm64Test compileKotlinIosArm64
 ./gradlew checkApi -I tests/api/check.gradle.kts
 ```

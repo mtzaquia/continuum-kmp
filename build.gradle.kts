@@ -16,6 +16,10 @@ kotlin {
         withHostTest {}
     }
 
+    jvm {
+        compilerOptions { jvmTarget.set(JvmTarget.JVM_17) }
+    }
+
     iosArm64()
     iosSimulatorArm64()
 

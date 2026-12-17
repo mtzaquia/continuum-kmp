@@ -7,20 +7,20 @@ import kotlin.test.*
 class PartitionedTest {
     @Test fun independentCapabilitiesShareEachPartitionWithoutSharingAcrossKeys() = scenario {
         val options = Partitioned { _: String ->
-            Bucket(remote = RemoteSource.snapshot { false }) { flag: Boolean ->
-                MutationPlan.update { Availability.Available(flag) }
+            Bucket(remote = RemoteSource.snapshot { false }) {
+                updateValue { _, flag: Boolean -> flag }
             }
         }
         val readers: Partitioned<String, Source<Boolean>> = options
         val refreshers: Partitioned<String, RemoteLoading> = options
-        val editors: Partitioned<String, Mutating<Boolean>> = options
+        val editors: Partitioned<String, Mutating<Mutation<Boolean, Unit>>> = options
         val resetters: Partitioned<String, Resetting> = options
         val loader = refreshers["A"]
         val editor = editors["A"]
         assertSame<Any>(loader, editor)
         loader.load(LoadPolicy.Remote)
         assertFalse(readers["A"].value.get())
-        editor.mutate(true)
+        editor.mutations(true)
         loader.load(LoadPolicy.Local)
         assertTrue(readers["A"].value.get())
         assertFalse(readers["B"].isLoaded)

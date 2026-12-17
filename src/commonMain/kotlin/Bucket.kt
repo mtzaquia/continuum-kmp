@@ -9,13 +9,22 @@ import kotlin.time.TimeSource
 class InitialPageNotLoaded(name: String) : IllegalStateException("Initial page missing for $name")
 class InconsistentStoredAvailability(name: String) : IllegalStateException("Unexpected stored availability for $name")
 
-/** One shared snapshot. Op is Nothing for read-only buckets. R determines load policies and paging. */
-abstract class Bucket<T, Op, R : LoadingKind> internal constructor(
+/** One shared snapshot. R determines load policies and paging. */
+abstract class Bucket<T, R : LoadingKind> internal constructor(
     name: String,
     local: LocalSource<T>,
     remote: RemoteSource<out T, *>?,
-    private val plan: (Op) -> MutationPlan<T>,
-) : Source<T>, Mutating<Op>, Resetting, AutoCloseable {
+) : Source<T>, Resetting, AutoCloseable {
+    // A companion invoke is considered after the top-level factories. That lets the
+    // IdentifiedList factory preserve ID lookups when pages are supplied inline.
+    companion object {
+        operator fun <E, M> invoke(
+            remote: RemoteSource<List<E>, LoadingKind.RemotePaginated>,
+            name: String = "Bucket",
+            mutations: RemoteMutationScope<List<E>>.() -> M,
+        ) = MutableRemotePaginatedBucket(name, PaginatedLocalSource.list(), remote, mutations)
+    }
+
     private val state = BucketState(name, local, remote)
     private val loads = Loading(state)
     private val edits = Mutations(state, loads)
@@ -64,7 +73,9 @@ abstract class Bucket<T, Op, R : LoadingKind> internal constructor(
     }
 
     internal suspend fun requestPage() = state.perform("next-page") { loads.next() }
-    override suspend fun mutate(operation: Op): MutationResult = state.perform("mutate") { edits.run { plan(operation) } }
+    internal suspend fun <O> submit(action: suspend MutationExecution<T>.() -> MutationResult<O>) =
+        state.perform("mutate") { edits.run(action) }
+
     override suspend fun reset() = state.perform("reset") { edits.reset() }
 
     internal suspend fun loadForComposition(policy: CompositionLoadPolicy) = request(when (policy) {
@@ -78,48 +89,69 @@ abstract class Bucket<T, Op, R : LoadingKind> internal constructor(
 }
 
 /** The factory selects a concrete loading capability from the configured sources. */
-class LocalBucket<T, Op> internal constructor(
+open class LocalBucket<T> internal constructor(
     name: String,
     local: LocalSource<T>,
-    plan: (Op) -> MutationPlan<T>,
-) : Bucket<T, Op, LoadingKind.Local>(name, local, null, plan), LocalLoading {
+) : Bucket<T, LoadingKind.Local>(name, local, null), LocalLoading {
     override suspend fun load(policy: LoadPolicy.LocalOnly) = request(policy)
 }
 
-class RemoteBucket<T, Op> internal constructor(
+open class RemoteBucket<T> internal constructor(
     name: String,
     local: LocalSource<T>,
     remote: RemoteSource<T, LoadingKind.Remote>,
-    plan: (Op) -> MutationPlan<T>,
-) : Bucket<T, Op, LoadingKind.Remote>(name, local, remote, plan), RemoteLoading {
+) : Bucket<T, LoadingKind.Remote>(name, local, remote), RemoteLoading {
     override suspend fun load(policy: LoadPolicy) = request(policy)
 }
 
-abstract class PaginatedBucket<T, Op, R : LoadingKind.Paginated> internal constructor(
+abstract class PaginatedBucket<T, R : LoadingKind.Paginated> internal constructor(
     name: String,
     local: LocalSource<T>,
     remote: RemoteSource<out T, *>?,
-    plan: (Op) -> MutationPlan<T>,
-) : Bucket<T, Op, R>(name, local, remote, plan), PaginatedSource<T> {
+) : Bucket<T, R>(name, local, remote), PaginatedSource<T> {
     override val paginationStates get() = pageState
     override suspend fun loadNext() = requestPage()
 }
 
-class LocalPaginatedBucket<T, Op> internal constructor(
+open class LocalPaginatedBucket<T> internal constructor(
     name: String,
     local: LocalPageSource<T>,
-    plan: (Op) -> MutationPlan<T>,
-) : PaginatedBucket<T, Op, LoadingKind.LocalPaginated>(name, local.local, null, plan), LocalLoading {
+) : PaginatedBucket<T, LoadingKind.LocalPaginated>(name, local.local, null), LocalLoading {
     override suspend fun load(policy: LoadPolicy.LocalOnly) = request(policy)
 }
 
-class RemotePaginatedBucket<T, Op> internal constructor(
+open class RemotePaginatedBucket<T> internal constructor(
     name: String,
     local: PaginatedLocalSource<T>,
     remote: RemoteSource<out T, LoadingKind.RemotePaginated>,
-    plan: (Op) -> MutationPlan<T>,
-) : PaginatedBucket<T, Op, LoadingKind.RemotePaginated>(name, local.local, remote, plan), RemoteLoading {
+) : PaginatedBucket<T, LoadingKind.RemotePaginated>(name, local.local, remote), RemoteLoading {
     override suspend fun load(policy: LoadPolicy) = request(policy)
+}
+
+class MutableLocalBucket<T, M> internal constructor(
+    name: String, local: LocalSource<T>, build: MutationScope<T>.() -> M,
+) : LocalBucket<T>(name, local), Mutating<M> {
+    override val mutations = MutationScope(this).build()
+}
+
+class MutableRemoteBucket<T, M> internal constructor(
+    name: String, local: LocalSource<T>, remote: RemoteSource<T, LoadingKind.Remote>,
+    build: RemoteMutationScope<T>.() -> M,
+) : RemoteBucket<T>(name, local, remote), Mutating<M> {
+    override val mutations = RemoteMutationScope(this).build()
+}
+
+class MutableLocalPaginatedBucket<T, M> internal constructor(
+    name: String, local: LocalPageSource<T>, build: MutationScope<T>.() -> M,
+) : LocalPaginatedBucket<T>(name, local), Mutating<M> {
+    override val mutations = MutationScope(this).build()
+}
+
+class MutableRemotePaginatedBucket<T, M> internal constructor(
+    name: String, local: PaginatedLocalSource<T>, remote: RemoteSource<out T, LoadingKind.RemotePaginated>,
+    build: RemoteMutationScope<T>.() -> M,
+) : RemotePaginatedBucket<T>(name, local, remote), Mutating<M> {
+    override val mutations = RemoteMutationScope(this).build()
 }
 
 internal data class Published<T>(
@@ -200,15 +232,20 @@ internal class BucketState<T>(
         waiting?.complete(Unit)
     }
 
-    suspend inline fun <V> afterCommit(block: () -> V): V {
+    suspend inline fun <V> afterCommit(verify: () -> Unit = {}, block: () -> V): V {
         while (true) {
             currentCoroutineContext().ensureActive()
             gate.withLock {
+                verify()
                 val barrier = commit ?: return block()
                 barrier
             }.await()
         }
     }
+
+    // A revoked operation must never wait for a write in a newer reset lane.
+    suspend inline fun <V> ifOwnedAfterCommit(owner: Lane<T>, block: () -> V): V? =
+        afterCommit(verify = { if (lane !== owner) return null }, block = block)
 
     suspend fun read(): Availability<T> = io.withLock {
         log("load", trace = true) { "local read started" }
@@ -223,7 +260,8 @@ internal class BucketState<T>(
         // before the scope checks caller cancellation. Rollback must undo that write.
         var committed: Availability<T>? = null
         try {
-            coroutineScope { committed = checkNotNull(store).write(change) }
+            // Return failures as data across the coroutine boundary to preserve their identity.
+            coroutineScope { runCatching { committed = checkNotNull(store).write(change) } }.getOrThrow()
         } catch (cancelled: CancellationException) {
             if (committed == null || currentCoroutineContext().isActive) throw cancelled
         }

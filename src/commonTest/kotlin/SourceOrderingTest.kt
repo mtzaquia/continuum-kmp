@@ -15,16 +15,16 @@ class SourceOrderingTest {
                     is LocalWrite.Replace -> change.value.also { disk = it }
                 }
             },
-            mutate = { value: Availability<Int?> -> MutationPlan.update { value } },
+            mutations = { update { _, value: Availability<Int?> -> value } },
         )
         bucket.load()
-        bucket.mutate(Available(null))
+        bucket.mutations(Available(null))
         assertEquals(Available(null), disk)
         bucket.reset()
         assertFalse(bucket.isLoaded)
         bucket.load()
         assertEquals(Available(null), bucket.value)
-        bucket.mutate(Unavailable)
+        bucket.mutations(Unavailable)
         assertEquals(Unavailable, disk)
         bucket.load()
         assertFalse(bucket.isLoaded)
@@ -41,14 +41,15 @@ class SourceOrderingTest {
                 if (request is LocalWrite.Replace) disk = request.value
                 request.payload
             },
-            mutate = { value: Int -> MutationPlan.update({ Available(value) }) {
+            remote = RemoteSource.snapshot { 1 },
+            mutations = { updateValue({ _, value: Int -> value }) {
                 entered.complete(Unit)
                 finish.await()
-                RemoteOutcome.Acknowledged
+                MutationConfirmation.Acknowledged
             } },
         )
         bucket.load()
-        val edit = async { bucket.mutate(2) }
+        val edit = async { bucket.mutations(2) }
         entered.await()
         assertEquals(Available(2), disk)
         try { bucket.reset() } finally { finish.complete(Unit) }
@@ -158,8 +159,8 @@ class SourceOrderingTest {
 
     @Test fun concurrentPartitionEditsDeriveFromLastCommittedValue() = scenario {
         val local = LocalSource.memory(0)
-        val parts = Partitioned { _: String -> Bucket(local) { delta: Int -> MutationPlan.update { Available(it + delta) } } }
-        List(32) { async(Dispatchers.Default) { parts["left"].mutate(1) } }.awaitAll()
+        val parts = Partitioned { _: String -> Bucket(local) { update { it, delta: Int -> Available(it + delta) } } }
+        List(32) { async(Dispatchers.Default) { parts["left"].mutations(1) } }.awaitAll()
         assertEquals(32, parts["left"].value.get())
         assertEquals(0, parts["right"].value.get())
     }
@@ -168,18 +169,17 @@ class SourceOrderingTest {
         val release = CompletableDeferred<Unit>()
         val entered = CompletableDeferred<Unit>()
         val operations = mutableListOf<Int>()
-        val bucket = Bucket(LocalSource.memory(0)) { delta: Int ->
-            operations += delta
-            MutationPlan.update({ Available(it + delta) }) {
+        val bucket = Bucket(RemoteSource.snapshot { 0 }, LocalSource.memory(0)) {
+            updateValue({ old, delta: Int -> operations += delta; old + delta }) { delta ->
                 if (delta == 1) { entered.complete(Unit); release.await() }
-                RemoteOutcome.Acknowledged
+                MutationConfirmation.Acknowledged
             }
         }
-        val first = async { bucket.mutate(1) }
+        val first = async { bucket.mutations(1) }
         entered.await()
-        val second = launch(start = CoroutineStart.UNDISPATCHED) { bucket.mutate(2) }
+        val second = launch(start = CoroutineStart.UNDISPATCHED) { bucket.mutations(2) }
         second.cancel()
-        val third = async(start = CoroutineStart.UNDISPATCHED) { bucket.mutate(3) }
+        val third = async(start = CoroutineStart.UNDISPATCHED) { bucket.mutations(3) }
         assertEquals(listOf(1), operations)
         release.complete(Unit)
         first.await()
@@ -196,12 +196,12 @@ class SourceOrderingTest {
                 if (started.complete(Unit)) awaitCancellation()
                 Page(listOf(cursor), null)
             },
-            mutate = { value: Int -> MutationPlan.update { Available(listOf(value)) } },
+            mutations = { update { _, value: Int -> Available(listOf(value)) } },
         )
         bucket.load()
         val pending = async { bucket.loadNext() }
         started.await()
-        bucket.mutate(20)
+        bucket.mutations(20)
         assertFailsWith<CancellationException> { pending.await() }
         assertTrue(bucket.pagination.hasNextPage)
         bucket.loadNext()

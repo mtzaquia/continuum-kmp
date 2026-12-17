@@ -12,12 +12,12 @@ class PaginationTest {
 
     @Test fun nullItemIsDifferentFromMissingId() = scenario {
         val seed = IdentifiedList(listOf(null, 2)) { it ?: -1 }
-        val bucket = Bucket(LocalSource.memory(seed)) { id: Int ->
-            MutationPlan.updateItem(id) { it ?: 1 }
+        val bucket = Bucket(LocalSource.memory(seed)) {
+            updateItem({ id: Int -> id }) { item, _ -> item ?: 1 }
         }
         assertNull(bucket[-1].get())
         assertEquals(Unavailable, bucket[42])
-        bucket.mutate(-1)
+        bucket.mutations(-1)
         assertEquals(listOf(1, 2), bucket.value.get().ids)
     }
 
@@ -228,17 +228,20 @@ class PaginationTest {
                 writes += change
                 disk = when (change) {
                     is PaginatedLocalWrite.NextPage -> { check(!rejectPage); Available(disk.get() + change.value) }
-                    is PaginatedLocalWrite.Replace -> { check(!rejectReplace); Available(change.value.get() + 8) }
+                    is PaginatedLocalWrite.Replace -> if (change.value == disk) disk else {
+                        check(!rejectReplace)
+                        Available(change.value.get() + 8)
+                    }
                     else -> change.payload
                 }
                 disk
             },
-            mutate = { value: Int -> MutationPlan.remote({ value }) { _, v ->
-                MutationApplication.Update(Available(listOf(v)))
+            mutations = { updateValue({ current, _: Int -> current }) { value ->
+                MutationConfirmation.updated(listOf(value))
             } },
         )
         bucket.load()
-        assertIs<MutationResult.CompletedWithPersistenceFailure>(bucket.mutate(5))
+        assertNotNull(bucket.mutations(5).persistenceError)
         bucket.load(LoadPolicy.Local)
         assertFails { bucket.loadNext() }
         assertEquals(Available(listOf(5)), bucket.value)
@@ -251,6 +254,6 @@ class PaginationTest {
         assertEquals(Available(listOf(5, 8, 2)), disk)
         assertEquals(disk, bucket.value)
         assertIs<PaginatedLocalWrite.InitialPage<*>>(writes.first())
-        assertEquals(3, writes.count { it is PaginatedLocalWrite.Replace })
+        assertEquals(4, writes.count { it is PaginatedLocalWrite.Replace })
     }
 }

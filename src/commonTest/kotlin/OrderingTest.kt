@@ -15,7 +15,8 @@ class OrderingTest {
                 disk = change.payload
                 disk
             },
-            mutate = { value: Int -> MutationPlan.update({ Available(value) }) {
+            remote = RemoteSource.snapshot { 1 },
+            mutations = { updateValue<Int, Unit>({ _, value -> value }) {
                 entered.complete(Unit)
                 release.await()
                 error("rejected")
@@ -23,7 +24,7 @@ class OrderingTest {
         )
         bucket.load()
         disk = Available(8)
-        val edit = async { runCatching { bucket.mutate(12) } }
+        val edit = async { runCatching { bucket.mutations(12) } }
         entered.await()
         assertEquals(12, disk.get())
         assertFailsWith<IllegalStateException> { bucket.reset() }
@@ -84,19 +85,17 @@ class OrderingTest {
         assertEquals(1, calls)
     }
 
-    @Test fun remoteFirstEditUsesTheResultOfAnAlreadyReservedWrite() = scenario {
+    @Test fun optimisticEditUsesTheResultOfAnAlreadyReservedWrite() = scenario {
         val writing = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
         val bucket = Bucket(
             remote = RemoteSource.snapshot { 5 },
             local = LocalSource.read({ Unavailable }) { writing.complete(Unit); release.await(); it.payload },
-            mutate = { delta: Int -> MutationPlan.remote({ delta }) { old, amount ->
-                MutationApplication.Update(Available(old + amount))
-            } },
+            mutations = { updateValue { old, delta: Int -> old + delta } },
         )
         val load = async { bucket.load() }
         writing.await()
-        val mutation = async(start = CoroutineStart.UNDISPATCHED) { bucket.mutate(2) }
+        val mutation = async(start = CoroutineStart.UNDISPATCHED) { bucket.mutations(2) }
         assertFalse(mutation.isCompleted)
         release.complete(Unit)
         load.await()
@@ -218,20 +217,19 @@ class OrderingTest {
         val started = CompletableDeferred<Unit>()
         val reply = CompletableDeferred<Unit>()
         val planned = mutableListOf<Int>()
-        val bucket = Bucket(LocalSource.memory(0)) { op: Int ->
-            planned += op
-            MutationPlan.update({ Available(op) }) {
+        val bucket = Bucket(RemoteSource.snapshot { 0 }, LocalSource.memory(0)) {
+            updateValue({ _, op: Int -> planned += op; op }) {
                 started.complete(Unit)
                 reply.await()
-                RemoteOutcome.Updated(Available(10))
+                MutationConfirmation.updated(10)
             }
         }
-        val first = async { bucket.mutate(1) }
+        val first = async { bucket.mutations(1) }
         started.await()
-        val second = async(start = CoroutineStart.UNDISPATCHED) { bucket.mutate(2) }
+        val second = async(start = CoroutineStart.UNDISPATCHED) { bucket.mutations(2) }
         bucket.reset()
         reply.complete(Unit)
-        assertEquals(MutationResult.Completed, first.await())
+        assertEquals(MutationResult(10), first.await())
         assertFailsWith<CancellationException> { second.await() }
         assertEquals(listOf(1), planned)
         assertFalse(bucket.isLoaded)

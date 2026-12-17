@@ -5,7 +5,7 @@ import kotlinx.coroutines.sync.withLock
 
 /** Each reset starts a new lane. Endpoints in older lanes may finish but have lost publication rights. */
 internal class Mutations<T>(private val state: BucketState<T>, private val loads: Loading<T>) {
-    suspend fun run(plan: () -> MutationPlan<T>): MutationResult {
+    suspend fun <O> run(action: suspend MutationExecution<T>.() -> MutationResult<O>): MutationResult<O> {
         currentCoroutineContext().ensureActive()
         state.scope.ensureActive()
         val done = CompletableDeferred<Unit>()
@@ -19,7 +19,7 @@ internal class Mutations<T>(private val state: BucketState<T>, private val loads
         return try {
             currentCoroutineContext().ensureActive()
             state.gate.withLock { requireOwner(lane) }
-            val result = plan().run(Execution(lane))
+            val result = Execution(lane).action()
             currentCoroutineContext().ensureActive()
             state.gate.withLock {
                 lane.rollback = null
@@ -129,9 +129,10 @@ internal class Mutations<T>(private val state: BucketState<T>, private val loads
             state.log("mutation", trace = true) { "endpoint started" }
         }
 
+        override suspend fun reload() = loads.afterMutation(lane)
+
         override suspend fun optimistic(edit: (T) -> Availability<T>?) {
-            val proposed = state.afterCommit {
-                requireOwner(lane)
+            val proposed = state.afterCommit(verify = { requireOwner(lane) }) {
                 val current = state.published.update.value
                 if (current !is Availability.Available) return
                 val result = edit(current.value) ?: return
@@ -152,26 +153,26 @@ internal class Mutations<T>(private val state: BucketState<T>, private val loads
             state.gate.withLock { lane.rollback = null }
         }
 
-        override suspend fun confirm(edit: (Availability<T>) -> Availability<T>?): MutationResult {
+        override suspend fun confirm(edit: (Availability<T>) -> Availability<T>): Throwable? {
             // Once the endpoint has returned a confirmation, caller cancellation can no
             // longer reject that edit. A reset still revokes this lane's right to publish.
             val proposed = withContext(NonCancellable) {
-                state.afterCommit {
-                    if (state.lane !== lane) return@afterCommit null
-                    val result = edit(state.published.update.value) ?: return@afterCommit null
+                state.ifOwnedAfterCommit(lane) {
+                    val result = edit(state.published.update.value)
                     loads.supersede()
                     publish(result, confirmed = true)
                     lane.rollback = null
                     result
                 }
-            } ?: return MutationResult.Completed
+            } ?: return null
             return try {
                 persist(proposed, null)
-                MutationResult.Completed
+                null
             } catch (failure: Exception) {
                 currentCoroutineContext().ensureActive()
+                if (state.gate.withLock { state.lane !== lane }) return null
                 state.failure("confirmed write", failure)
-                MutationResult.CompletedWithPersistenceFailure(failure)
+                failure
             }
         }
 

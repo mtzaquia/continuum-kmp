@@ -7,13 +7,13 @@ import kotlin.test.*
 
 class CompositionTest {
     @Test fun combinedInputsReuseTheLatestValueOnEitherSide() = scenario {
-        val count = Bucket(LocalSource.memory(1)) { value: Int -> MutationPlan.updateValue { value } }
+        val count = Bucket(LocalSource.memory(1)) { updateValue { _, value: Int -> value } }
         val label = MutableStateFlow("new")
         Composition(count.combine(Input(label))) { (n, text) -> "$n $text" }.use { summary ->
             assertEquals("1 new", summary.value.get())
-            count.mutate(2)
+            count.mutations(2)
             summary.snapshots.first { it.value == Available("2 new") }
-            count.mutate(3)
+            count.mutations(3)
             summary.snapshots.first { it.value == Available("3 new") }
             label.value = "read"
             summary.snapshots.first { it.value == Available("3 read") }
@@ -27,10 +27,10 @@ class CompositionTest {
             first = { Page(IdentifiedList(listOf("one"), String::length), 2) },
             next = { Page(IdentifiedList(listOf("xx"), String::length), null) },
         )
-        val bucket = Bucket(pages) { id: Int -> MutationPlan.updateItem(id) { it.uppercase() } }
+        val bucket = Bucket(pages) { updateItem({ id: Int -> id }) { item, _ -> item.uppercase() } }
         suspend fun <Feed> exercise(view: Feed)
             where Feed : Source<IdentifiedList<Int, String>>, Feed : Paginating,
-                  Feed : RemoteLoading, Feed : Mutating<Int> {
+                  Feed : RemoteLoading, Feed : Mutating<Mutation<Int, Unit>> {
             Composition(Input(view)) { it }.use { derived ->
                 val source: Source<IdentifiedList<Int, String>> = derived
                 source.load()
@@ -41,7 +41,7 @@ class CompositionTest {
                 source.snapshots.first { it.value.get().size == 2 }
                 assertEquals(Available("xx"), source[2])
                 assertFalse(view.pagination.hasNextPage)
-                assertEquals(MutationResult.Completed, view.mutate(3))
+                assertEquals(MutationResult(Unit), view.mutations(3))
                 assertEquals(Available("ONE"), view[3])
                 view.load(LoadPolicy.Remote)
                 assertEquals(Available("one"), view[3])

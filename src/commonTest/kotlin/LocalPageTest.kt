@@ -84,9 +84,9 @@ class LocalPageTest {
         val bucket = Bucket(local = LocalPageSource.identified(
             first = { Page(initial, 3) },
             next = { Page(rows(Row(2, "updated"), Row(it, "three")), null) },
-        )) { row: Row -> MutationPlan.updateItem(row.id) { row } }
+        )) { updateItem(Row::id) { _, row -> row } }
         bucket.load()
-        bucket.mutate(Row(1, "edited"))
+        bucket.mutations(Row(1, "edited"))
         bucket.loadNext()
         assertEquals(listOf("edited", "updated", "three"), bucket.value.get().map { it.title })
         bucket.load(LoadPolicy.Local)

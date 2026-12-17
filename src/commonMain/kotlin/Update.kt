@@ -66,9 +66,9 @@ interface Paginating {
     suspend fun loadNext()
 }
 
-/** Submit an edit without exposing the snapshot or the bucket's lifecycle. */
-interface Mutating<in Operation> {
-    suspend fun mutate(operation: Operation): MutationResult
+/** Expose only the operations bound to a particular bucket. */
+interface Mutating<out M> {
+    val mutations: M
 }
 
 /** Clear published state and pagination while keeping subscribers connected. */

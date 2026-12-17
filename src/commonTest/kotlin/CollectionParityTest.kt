@@ -12,11 +12,11 @@ class CollectionParityTest {
     @Test fun sourcesOwnTheirIndexesAndReplacementCanReindexEqualElements() = scenario {
         val byId = IdentifiedList(cards, Card::id)
         val byCode = IdentifiedList(cards, Card::code)
-        val a = Bucket(LocalSource.memory(byId), name = "cards") { list: IdentifiedList<Int, Card> ->
-            MutationPlan.update { Available(list) }
+        val a = Bucket(LocalSource.memory(byId), name = "cards") {
+            updateValue { _, list: IdentifiedList<Int, Card> -> list }
         }
         val b = Bucket(LocalSource.memory(byId), name = "cards")
-        a.mutate(byCode)
+        a.mutations(byCode)
         assertEquals(cards.first(), a[10].get())
         assertEquals(Unavailable, a[1])
         assertEquals(cards.first(), b[1].get())
@@ -28,14 +28,14 @@ class CollectionParityTest {
         val entered = CompletableDeferred<Unit>()
         val finish = CompletableDeferred<Unit>()
         val seed = IdentifiedList(cards, Card::id)
-        val bucket = Bucket(LocalSource.memory(seed)) { id: Int ->
-            MutationPlan.updateItem(id, { it.copy(id = 3) }) {
+        val bucket = Bucket(RemoteSource.snapshot { seed }, LocalSource.memory(seed)) {
+            updateItem<Int, Card, Int, Unit>({ id -> id }, { card, _ -> card.copy(id = 3) }) {
                 entered.complete(Unit)
                 finish.await()
                 error("rejected")
             }
         }
-        val edit = async { runCatching { bucket.mutate(1) } }
+        val edit = async { runCatching { bucket.mutations(1) } }
         entered.await()
         assertEquals(Unavailable, bucket[1])
         assertEquals(listOf(3, 2), bucket.value.get().ids)
@@ -66,11 +66,11 @@ class CollectionParityTest {
         val bucket = Bucket(remote = RemoteSource.initial(
             first = { Page(IdentifiedList(cards, Card::id), 2) },
             next = { Page(IdentifiedList(listOf(Card(it, 30)), Card::id), null) },
-        )) { card: Card -> MutationPlan.update { Available(it.appending(listOf(card))) } }
+        )) { update { it, card: Card -> Available(it.appending(listOf(card))) } }
         bucket.load()
         bucket.loadNext()
         assertEquals(30, bucket[2].get().code)
-        bucket.mutate(Card(1, 40))
+        bucket.mutations(Card(1, 40))
         assertEquals(listOf(Card(1, 40), Card(2, 30)), bucket.value.get())
     }
 
@@ -107,13 +107,13 @@ class CollectionParityTest {
                 }
                 disk
             },
-            mutate = { value: Int -> MutationPlan.update { Available(it + value) } },
+            mutations = { updateValue { old, value: Int -> old + value } },
         )
         bucket.load()
         assertEquals(listOf(1, 10), bucket.value.get())
         bucket.loadNext()
         assertEquals(listOf(1, 10, 2, 20), bucket.value.get())
-        bucket.mutate(3)
+        bucket.mutations(3)
         bucket.reset()
         assertEquals(listOf<PaginatedLocalWrite<List<Int>>>(
             PaginatedLocalWrite.InitialPage(listOf(1)), PaginatedLocalWrite.NextPage(listOf(2)),
@@ -154,10 +154,10 @@ class CollectionParityTest {
     }
 
     @Test fun removalLeavesAnAvailableEmptyCollection() = scenario {
-        val bucket = Bucket(LocalSource.memory(IdentifiedList(cards, Card::id))) { _: Unit ->
-            MutationPlan.update { Available(IdentifiedList(emptyList(), Card::id)) }
+        val bucket = Bucket(LocalSource.memory(IdentifiedList(cards, Card::id))) {
+            updateValue<Unit> { _, _ -> IdentifiedList(emptyList(), Card::id) }
         }
-        bucket.mutate(Unit)
+        bucket.mutations(Unit)
         assertTrue(bucket.value.get().isEmpty())
         assertFalse(bucket[1].isAvailable)
         assertTrue(bucket.isLoaded)

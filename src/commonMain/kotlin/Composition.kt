@@ -86,7 +86,7 @@ class Input<out T> internal constructor(
  */
 fun <T> Input(source: Source<T>, loads: Boolean = true): Input<T> {
     val signal = when (source) {
-        is Bucket<T, *, *> -> source.signal
+        is Bucket<T, *> -> source.signal
         is Composition<T> -> source.signal
         else -> null
     }
@@ -94,7 +94,7 @@ fun <T> Input(source: Source<T>, loads: Boolean = true): Input<T> {
         if (loads) session.visit(source) {
             when (source) {
                 is Composition<T> -> source.load(session)
-                is Bucket<T, *, *> -> source.loadForComposition(session.policy)
+                is Bucket<T, *> -> source.loadForComposition(session.policy)
                 else -> source.load()
             }
         }

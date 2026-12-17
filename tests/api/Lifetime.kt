@@ -6,7 +6,7 @@ import kotlinx.coroutines.flow.*
 import java.lang.ref.*
 
 private class Payload(val n: Int)
-private fun seeded(): Pair<Bucket<Payload, Nothing, LoadingKind.Local>, WeakReference<Payload>> {
+private fun seeded(): Pair<LocalBucket<Payload>, WeakReference<Payload>> {
     val seed = Payload(1)
     return Bucket(LocalSource.memory(seed)) to WeakReference(seed)
 }
@@ -18,19 +18,33 @@ private fun expectReleased(ref: WeakReference<*>) {
     }
     error("still retained")
 }
-private fun submit(bucket: Bucket<Payload, Payload, LoadingKind.Local>) : WeakReference<Payload> {
+private fun submit(bucket: Mutating<Mutation<Payload, Unit>>) : WeakReference<Payload> {
     val item = Payload(2)
-    runBlocking { bucket.mutate(item); bucket.mutate(Payload(3)) }
+    runBlocking { bucket.mutations(item); bucket.mutations(Payload(3)) }
     return WeakReference(item)
 }
+private fun exerciseBinding(): WeakReference<Source<Int>> {
+    fun bind(): Pair<Mutation<Int, Unit>, WeakReference<Source<Int>>> {
+        val bucket = Bucket(LocalSource.memory(1)) { updateValue { _, n: Int -> n } }
+        return bucket.mutations to WeakReference(bucket)
+    }
+    val (replace, owner) = bind()
+    System.gc()
+    runBlocking { replace(2) }
+    check(owner.get()?.value?.get() == 2)
+    Reference.reachabilityFence(replace)
+    return owner
+}
 fun main() {
+    expectReleased(exerciseBinding())
+    println("Saved mutation retains its bucket until released")
     val (bucket, seed) = seeded()
     runBlocking { bucket.reset() }
     expectReleased(seed)
     check(!bucket.isLoaded)
     Reference.reachabilityFence(bucket)
     println("Original seed released")
-    val stream = Bucket(LocalSource.memory(Payload(1))) { op: Payload -> MutationPlan.update { Availability.Available(op) } }
+    val stream = Bucket(LocalSource.memory(Payload(1))) { updateValue { _, op: Payload -> op } }
     val collector = CoroutineScope(Dispatchers.Unconfined).launch { stream.updates.collect { awaitCancellation() } }
     val buffered = submit(stream)
     System.gc()

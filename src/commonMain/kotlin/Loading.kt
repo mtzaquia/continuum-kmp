@@ -173,6 +173,18 @@ internal class Loading<T>(private val state: BucketState<T>) {
         }
     }
 
+    // The caller owns the mutation queue slot. A public load would wait on that same slot.
+    suspend fun afterMutation(lane: Lane<T>) = withContext(NonCancellable) {
+        val task = state.ifOwnedAfterCommit(lane) {
+            if (!state.scope.isActive) return@ifOwnedAfterCommit null
+            supersede()
+            startFetch(checkNotNull(state.remote).fetch)
+        }
+        // A successful endpoint keeps its result even if reset cancels this refresh.
+        task?.join()
+        Unit
+    }
+
     private suspend fun refresh(): Load {
         val active = activeFetch
         if (active != null && !active.page) {

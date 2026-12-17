@@ -6,7 +6,7 @@ import kotlinx.coroutines.flow.*
 import kotlin.test.*
 
 class ObservationTest {
-    private fun counter() = Bucket(LocalSource.memory(0)) { n: Int -> MutationPlan.update { Available(n) } }
+    private fun counter() = Bucket(LocalSource.memory(0)) { update { _, n: Int -> Available(n) } }
 
     @Test fun slowCollectorsBufferEveryPublishedUpdateIndependently() = scenario {
         val bucket = counter()
@@ -18,7 +18,7 @@ class ObservationTest {
                 }
             }
             for (i in 1..4) {
-                bucket.mutate(i)
+                bucket.mutations(i)
                 derived.load()
             }
             assertEquals(4, derived.updates.first().value.get())
@@ -32,12 +32,12 @@ class ObservationTest {
         val committed = Record(2)
         val bucket = Bucket(
             local = LocalSource.read({ Available(Record(1)) }) { Available(committed) },
-            mutate = { record: Record -> MutationPlan.update { Available(record) } },
+            mutations = { update { _, record: Record -> Available(record) } },
         )
         bucket.load()
         val seen = mutableListOf<Int>()
         val observer = launch(Dispatchers.Unconfined) { bucket.snapshots.collect { seen += it.value.get().id } }
-        bucket.mutate(Record(2))
+        bucket.mutations(Record(2))
         assertSame(committed, bucket.value.get())
         assertSame(committed, bucket.snapshots.first().value.get())
         assertSame(committed, bucket.updates.first().value.get())
@@ -47,7 +47,7 @@ class ObservationTest {
     }
 
     @Test fun initialIdleIsSilentAndLateSubscribersSkipHistoricalResets() = scenario {
-        val bucket = Bucket<Int, Int> { n -> MutationPlan.update { Available(n) } }
+        val bucket = Bucket(LocalSource.memory<Int>()) { updateValue { _, n: Int -> n } }
         val events = mutableListOf<Update<Int>>()
         val observer = launch(Dispatchers.Unconfined) { bucket.updates.collect { events += it } }
         assertTrue(events.isEmpty())
@@ -57,7 +57,7 @@ class ObservationTest {
 
         val active = counter()
         val first = async(start = CoroutineStart.UNDISPATCHED) { active.updates.take(2).toList() }
-        active.mutate(0)
+        active.mutations(0)
         active.reset()
         active.reset()
         assertEquals(Unavailable, active.snapshots.first().value)

@@ -4,7 +4,7 @@ import java.io.ByteArrayOutputStream
 fun capabilityMatrix() = buildString {
     appendLine("package consumer")
     appendLine("import com.mtzaquia.continuum.*")
-    for (capability in listOf("Source<*>", "LocalLoading", "RemoteLoading", "Paginating", "Mutating<String>", "Resetting")) {
+    for (capability in listOf("Source<*>", "LocalLoading", "RemoteLoading", "Paginating", "Mutating<Mutation<String, Unit>>", "Resetting")) {
         val name = capability.substringBefore("<")
         appendLine("private fun accept$name(value: $capability) {}")
     }
@@ -12,8 +12,9 @@ fun capabilityMatrix() = buildString {
     for ((index, type) in shapes.withIndex()) {
         for (kind in listOf("Local", "LocalPaginated", "Remote", "RemotePaginated")) {
             for (op in listOf("Nothing", "String")) {
-                val bucket = "Bucket<$type, $op, LoadingKind.$kind>"
-                val concrete = "${kind}Bucket<$type, $op>"
+                val bucket = "Bucket<$type, LoadingKind.$kind>"
+                val concrete = if (op == "String") "Mutable${kind}Bucket<$type, Mutation<String, Unit>>"
+                    else "${kind}Bucket<$type>"
                 appendLine("private suspend fun check$index$kind$op(direct: $bucket, byKey: Partitioned<Int, $bucket>, owner: $concrete, parts: Partitioned<Int, $concrete>) {")
                 for (receiver in listOf("owner", "parts[1]")) {
                     fun accepts(capability: String, allowed: Boolean) {
@@ -25,6 +26,8 @@ fun capabilityMatrix() = buildString {
                     accepts("Paginating", kind.endsWith("Paginated"))
                     accepts("Mutating", op == "String")
                     accepts("Resetting", true)
+                    appendLine("    $receiver.mutations(\"edit\")" + if (op == "String") "" else " // reject")
+                    appendLine("    $receiver.mutations(0) // reject")
                 }
                 for (receiver in listOf("direct", "byKey[1]")) {
                     fun call(expression: String, allowed: Boolean) {
@@ -36,8 +39,6 @@ fun capabilityMatrix() = buildString {
                     call(".loadNext()", kind.endsWith("Paginated"))
                     call(".pagination.hasNextPage", kind.endsWith("Paginated"))
                     call(".paginationStates.value", kind.endsWith("Paginated"))
-                    call(".mutate(\"edit\")", op == "String")
-                    call(".mutate(0)", false)
                     call("[0].get()", index == 2)
                     call(".reset()", true)
                 }

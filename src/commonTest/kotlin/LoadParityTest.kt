@@ -192,15 +192,15 @@ class LoadParityTest {
             pages++
             Page(listOf(it), null)
         }
-        val bucket = Bucket(remote) { _: Unit ->
-            MutationPlan.update({ Available(it + 3) }) {
+        val bucket = Bucket(remote) {
+            updateValue({ items, _: Unit -> items + 3 }) {
                 editing.complete(Unit)
                 release.await()
-                RemoteOutcome.Acknowledged
+                MutationConfirmation.Acknowledged
             }
         }
         bucket.load()
-        val mutation = async { bucket.mutate(Unit) }
+        val mutation = async { bucket.mutations(Unit) }
         editing.await()
         val refresh = launch(start = CoroutineStart.UNDISPATCHED) { bucket.load(LoadPolicy.Remote) }
         val page = launch(start = CoroutineStart.UNDISPATCHED) { bucket.loadNext() }

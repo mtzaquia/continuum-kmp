@@ -14,6 +14,19 @@ class RelationshipParityTest {
         try { block(owner) } finally { owner.cancel() }
     }
 
+    @Test fun remoteMutationRefreshResolvesUnchangedRootIdsAgain() = relationships { owner ->
+        val root = Bucket(RemoteSource.snapshot { listOf(1) }) { remote { _: Unit -> Unit } }
+        var calls = 0
+        val input = root.resolving(owner, { it }) { ++calls }
+        Composition(input) { it.related.getValue(1) }.use { result ->
+            root.load()
+            result.snapshots.first { it.value == Available(1) }
+            root.mutations()
+            result.snapshots.first { it.value == Available(2) }
+            assertEquals(2, calls)
+        }
+    }
+
     @Test fun firstErrorFollowsRootOrderEvenWhenLookupCompletionIsReversed() = relationships { owner ->
         val ids = MutableStateFlow(listOf(2, 1, 2))
         val first = CompletableDeferred<Unit>()

@@ -1,0 +1,229 @@
+package com.mtzaquia.continuum
+
+import com.mtzaquia.continuum.Availability.*
+import kotlinx.coroutines.*
+import kotlin.test.*
+
+class RemoteMutationTest {
+    private data class Post(val id: Int, val title: String)
+    private data class Rename(val id: Int, val title: String)
+
+    private class PostEdits(scope: RemoteMutationScope<IdentifiedList<Int, Post>>) {
+        val create = scope.remote { post: Post -> post.id }
+        val rename = scope.updateItem(Rename::id, { post, input -> post.copy(title = input.title) }) {
+            MutationConfirmation.updated(Post(it.id, it.title.trim()))
+        }
+        val clear = scope.update<Unit> { _, _ -> Unavailable }
+    }
+
+    @Test fun savedOperationsRemainBoundAcrossResetAndIndependentAcrossKeys() = scenario {
+        val feeds = Partitioned { key: String ->
+            val posts = IdentifiedList(listOf(Post(1, key)), Post::id)
+            Bucket(RemoteSource.snapshot { posts }, LocalSource.memory(posts), mutations = ::PostEdits)
+        }
+        val editor: Mutating<PostEdits> = feeds["a"]
+        val rename = editor.mutations.rename
+        assertEquals(Post(1, "new"), rename(Rename(1, " new ")).output)
+        assertEquals("new", feeds["a"][1].get().title)
+        assertEquals("b", feeds["b"][1].get().title)
+        feeds["a"].reset()
+        assertEquals(1, editor.mutations.create(Post(1, "a")).output)
+        rename(Rename(1, "again"))
+        assertEquals("again", feeds["a"][1].get().title)
+        editor.mutations.clear()
+        assertFalse(feeds["a"].isLoaded)
+        assertTrue(feeds["b"].isLoaded)
+    }
+
+    @Test fun optimisticCreationReturnsOnlyTheServerIdBeforeLocalNormalization() = scenario {
+        val disk = mutableListOf<List<Post>>()
+        val bucket = Bucket(
+            remote = RemoteSource.snapshot { emptyList<Post>() },
+            local = LocalSource.read({ Available(emptyList<Post>()) }) { write ->
+                write.payload.map { posts ->
+                    posts.map { it.copy(title = it.title.trim()) }.also { disk += it }
+                }
+            },
+        ) {
+            update({ posts, title: String -> Available(posts + Post(-1, title)) }) { title ->
+                assertEquals(Post(-1, "draft"), disk.single().single())
+                assertEquals(" draft ", title)
+                MutationConfirmation.updated(Available(listOf(Post(7, title))), returning = 7)
+            }
+        }
+        bucket.load()
+        val (id, failure) = bucket.mutations(" draft ")
+        assertEquals(7, id)
+        assertNull(failure)
+        assertEquals(Post(7, "draft"), bucket.value.get().single())
+        assertEquals(2, disk.size)
+    }
+
+    @Test fun serverOutputIsIndependentOfStoredValue() = scenario {
+        val bucket = Bucket(
+            remote = RemoteSource.snapshot { 1 },
+            local = LocalSource.read({ Available(1) }) { change -> change.payload.map { it * 10 } },
+        ) {
+            updateValue({ _, n: Int -> n }) { MutationConfirmation.updated(it + 1) }
+        }
+        bucket.load()
+        assertEquals(MutationResult(3), bucket.mutations(2))
+        assertEquals(30, bucket.value.get())
+    }
+
+    @Test fun successfulEndpointRefreshesFirstPageAndFailureKeepsPriorCursor() = scenario {
+        for (fails in listOf(false, true)) {
+            val failure = IllegalStateException("refresh")
+            var changed = false
+            val bucket = Bucket(RemoteSource.initial(
+                first = {
+                    if (changed && fails) throw failure
+                    if (changed) Page(listOf(10), 11) else Page(listOf(1), 2)
+                },
+                next = { Page(listOf(it), it + 1) },
+            )) {
+                remote { _: Unit -> changed = true; "receipt" }
+            }
+            bucket.load()
+            bucket.loadNext()
+            assertEquals(MutationResult("receipt"), bucket.mutations())
+            assertSame(if (fails) failure else null, bucket.error)
+            assertEquals(if (fails) listOf(1, 2) else listOf(10), bucket.value.get())
+            bucket.loadNext()
+            assertEquals(if (fails) listOf(1, 2, 3) else listOf(10, 11), bucket.value.get())
+        }
+    }
+
+    @Test fun failureSavingTheRefreshIsALoadError() = scenario {
+        val failure = IllegalStateException("store")
+        val bucket = Bucket(
+            remote = RemoteSource.snapshot { 2 },
+            local = LocalSource.read({ Available(1) }) { throw failure },
+        ) { remote { _: Unit -> "receipt" } }
+        bucket.load()
+        assertEquals(MutationResult("receipt"), bucket.mutations())
+        assertSame(failure, bucket.error)
+        assertEquals(1, bucket.value.get())
+    }
+
+    @Test fun rejectedEndpointLeavesInflightLoadAlone() = scenario {
+        val started = CompletableDeferred<Unit>()
+        val reply = CompletableDeferred<Int>()
+        val bucket = Bucket(RemoteSource.snapshot { started.complete(Unit); reply.await() }) {
+            remote<Unit, Unit> { error("rejected") }
+        }
+        val loading = async { bucket.load() }
+        started.await()
+        assertFailsWith<IllegalStateException> { bucket.mutations() }
+        assertTrue(bucket.isLoading)
+        reply.complete(1)
+        loading.await()
+        assertEquals(Update(Available(1)), bucket.snapshots.value)
+    }
+
+    @Test fun refreshSupersedesAnUncommittedPage() = scenario {
+        val started = CompletableDeferred<Unit>()
+        val finish = CompletableDeferred<Unit>()
+        var loads = 0
+        val bucket = Bucket(RemoteSource.initial(
+            first = { Page(listOf(++loads), 3) },
+            next = {
+                started.complete(Unit)
+                withContext(NonCancellable) { finish.await() }
+                Page(listOf(it), null)
+            },
+        )) { remote { _: Unit -> Unit } }
+        bucket.load()
+        val page = async { bucket.loadNext() }
+        started.await()
+        try {
+            bucket.mutations()
+            assertFalse(bucket.pagination.isLoadingNextPage)
+        } finally { finish.complete(Unit) }
+        assertFailsWith<CancellationException> { page.await() }
+        assertEquals(listOf(2), bucket.value.get())
+        assertTrue(bucket.pagination.hasNextPage)
+    }
+
+    @Test fun resetRevokesRefreshWithoutDiscardingEndpointOutput() = scenario {
+        for (duringRefresh in listOf(false, true)) {
+            val started = CompletableDeferred<Unit>()
+            val finish = CompletableDeferred<Int>()
+            var loads = 0
+            val bucket = Bucket(
+                remote = RemoteSource.snapshot {
+                    loads++
+                    started.complete(Unit)
+                    withContext(NonCancellable) { finish.await() }
+                },
+                local = LocalSource.memory(1),
+            ) {
+                remote { _: Unit ->
+                    if (duringRefresh) 42 else { started.complete(Unit); finish.await() }
+                }
+            }
+            val edit = async { bucket.mutations() }
+            started.await()
+            assertEquals(duringRefresh, bucket.isLoading)
+            bucket.reset()
+            finish.complete(42)
+            assertEquals(MutationResult(42), edit.await())
+            assertEquals(if (duringRefresh) 1 else 0, loads)
+            assertTrue(bucket.snapshots.value.idle)
+        }
+    }
+
+    @Test fun revokedEndpointReturnsWithoutWaitingForNewerWrites() = scenario {
+        val endpoint = CompletableDeferred<Int>()
+        val writing = CompletableDeferred<Unit>()
+        val commit = CompletableDeferred<Unit>()
+        val bucket = Bucket(
+            remote = RemoteSource.snapshot { 2 },
+            local = LocalSource.read({ Unavailable }) { request ->
+                if (request is LocalWrite.Replace) { writing.complete(Unit); commit.await() }
+                request.payload
+            },
+        ) { remote { _: Unit -> endpoint.await() } }
+        val first = async(start = CoroutineStart.UNDISPATCHED) { bucket.mutations() }
+        bucket.reset()
+        val newer = async { bucket.load(LoadPolicy.Remote) }
+        writing.await()
+        endpoint.complete(1)
+        try { assertEquals(1, first.await().output) } finally { commit.complete(Unit) }
+        newer.await()
+        assertEquals(2, bucket.value.get())
+    }
+
+    @Test fun queuedEditWaitsForRefreshEvenWhenCallerCancels() = scenario {
+        class Edits(scope: RemoteMutationScope<Int>) {
+            val submit = scope.remote { _: Unit -> Unit }
+            val increment = scope.updateValue<Unit, Unit>({ n, _ -> n + 1 }) { error("denied") }
+        }
+        for (cancel in listOf(false, true)) {
+            val started = CompletableDeferred<Unit>()
+            val reply = CompletableDeferred<Int>()
+            val writes = mutableListOf<Int>()
+            val bucket = Bucket(
+                remote = RemoteSource.snapshot { started.complete(Unit); reply.await() },
+                local = LocalSource.read({ writes.lastOrNull()?.let { Available(it) } ?: Unavailable }) {
+                    writes += it.payload.get()
+                    it.payload
+                },
+                mutations = ::Edits,
+            )
+            val first = async { bucket.mutations.submit() }
+            started.await()
+            if (cancel) first.cancel()
+            val second = async(start = CoroutineStart.UNDISPATCHED) {
+                assertFailsWith<IllegalStateException> { bucket.mutations.increment() }
+            }
+            assertFalse(second.isCompleted)
+            assertTrue(bucket.isLoading)
+            reply.complete(2)
+            if (cancel) assertFailsWith<CancellationException> { first.await() } else first.await()
+            second.await()
+            assertEquals(2, bucket.value.get())
+            assertEquals(listOf(2, 3, 2), writes)
+        }
+    }
+}

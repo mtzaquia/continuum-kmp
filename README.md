@@ -8,6 +8,8 @@ The [compatibility review](docs/parity.md) identifies the exact Swift revision, 
 
 ## Installation
 
+The latest published build is [0.0.2](https://github.com/mtzaquia/continuum-kmp/tree/v0.0.2#typed-mutations). The examples below describe development on `main`. Named mutations require [building this checkout](#build-and-verify) as `0.0.3-SNAPSHOT`.
+
 Continuum publishes to a public Maven repository hosted on GitHub. Downloads require no credentials. Android requires API 23 or newer. Target JVM 17 or later for Android and Kotlin/JVM modules.
 
 ### Gradle
@@ -113,7 +115,7 @@ Accept the narrowest interface your caller needs. A refresh button can take `Rem
 | `LocalLoading` | Select `LoadPolicy.Automatic` or `Local` on a local-only bucket. |
 | `RemoteLoading` | Select `Automatic`, `Local` or `Remote` on a remote-backed bucket. |
 | `Paginating` | Read `pagination`, collect `paginationStates` and call `loadNext()`. |
-| `Mutating<Op>` | Submit a typed edit using `mutate(operation)` and inspect the `MutationResult`. |
+| `Mutating<M>` | Call the operations in `mutations`, such as `posts.mutations.create(draft)`. |
 | `Resetting` | Call `reset()` without access to the snapshot. Subscribers stay connected. |
 
 Use Kotlin's `where` clause when an action needs several capabilities on the same instance.
@@ -136,16 +138,16 @@ Every bucket implements `Resetting`. A session can hold a `List<Resetting>` cont
 
 ### Choose a provider
 
-[Bucket factories](src/commonMain/kotlin/Buckets.kt) infer a type from the configured sources. The operation type is `Nothing` when you omit the mutation handler. Each bucket implements one explicit loading interface. A remote-backed bucket also uses `RemoteLoading` for cache reads.
+[Bucket factories](src/commonMain/kotlin/Buckets.kt) infer a type from the configured sources. Only factories with a `mutations` builder expose `Mutating<M>`. Each bucket implements one explicit loading interface. A remote-backed bucket also uses `RemoteLoading` for cache reads.
 
 | Provider | Inferred type | Cursor owner |
 | --- | --- | --- |
-| `LocalSource.memory` or `read` | `LocalBucket<T, Op>` | None |
-| `LocalPageSource.initial` or `identified` | `LocalPaginatedBucket<T, Op>` | Local query |
-| `RemoteSource.snapshot` | `RemoteBucket<T, Op>` | None |
-| `RemoteSource.initial` or `identified` | `RemotePaginatedBucket<T, Op>` | Remote feed |
+| `LocalSource.memory` or `read` | `LocalBucket<T>` | None |
+| `LocalPageSource.initial` or `identified` | `LocalPaginatedBucket<T>` | Local query |
+| `RemoteSource.snapshot` | `RemoteBucket<T>` | None |
+| `RemoteSource.initial` or `identified` | `RemotePaginatedBucket<T>` | Remote feed |
 
-Prefer inference for the owner. For an explicit type, use the concrete type in the table or `PaginatedSource<T>` for an observing feed. Widening to `Bucket<T, Op, LoadingKind.RemotePaginated>` preserves the policy and paging extension calls but hides the `RemoteLoading` and `Paginating` interfaces from the compiler.
+Adding mutations gives the corresponding mutable type, for example `MutableRemoteBucket<T, M>`. Prefer inference for the owner. For an explicit type, use the concrete type in the table or `PaginatedSource<T>` for an observing feed. Widening to `Bucket<T, LoadingKind.RemotePaginated>` preserves the policy and paging extension calls but hides the `RemoteLoading` and `Paginating` interfaces from the compiler.
 
 A [Partitioned](src/commonMain/kotlin/Partitioned.kt) factory creates one stable instance per key. Each bucket loads and resets independently. Keys remain retained for the container's lifetime.
 
@@ -246,33 +248,48 @@ Use `PaginatedLocalSource.read` for a custom page store. Handle `PaginatedLocalW
 
 ## Typed mutations
 
-Use `updateValue` for a simple transform of an available snapshot. A nullable result stays available. Use `update` to return an explicit `Availability` when an edit can remove the snapshot.
-
-```kotlin
-val counter = Bucket(LocalSource.memory(0)) { delta: Int ->
-    MutationPlan.updateValue { it + delta }
-}
-counter.mutate(2)
-check(counter.value.get() == 2)
-```
-
-For an indexed snapshot, edit one item by ID and optionally apply a server response.
+Group operations in a class. The bucket constructs it once, and each [mutation](src/commonMain/kotlin/Mutation.kt) stays bound to that bucket. A caller can hold just `Mutating<PostEdits>` or save an individual operation.
 
 ```kotlin
 data class Rename(val id: Int, val title: String)
 
-val editable = Bucket(pages) { op: Rename ->
-    MutationPlan.updateItem(op.id, { it.copy(title = op.title) }) {
-        RemoteOutcome.Updated(api.rename(op.id, op.title))
+class PostEdits(scope: RemoteMutationScope<IdentifiedList<Int, Post>>) {
+    val create = scope.remote { draft: String -> api.create(draft) }
+
+    val rename = scope.updateItem(
+        Rename::id,
+        edit = { post, input -> post.copy(title = input.title) },
+    ) { input ->
+        val saved = api.rename(input.id, input.title)
+        MutationConfirmation.updated(saved, returning = saved.id)
     }
 }
+
+val editable = Bucket(pages, mutations = ::PostEdits)
 editable.load()
-val result = editable.mutate(Rename(7, "New title"))
+val create: Mutation<String, Post> = editable.mutations.create
+val created: Post = create("Draft").output
+val (id, persistenceError) = editable.mutations.rename(Rename(7, "New title"))
 ```
 
-[Mutation plans](src/commonMain/kotlin/MutationPlan.kt) support `noChange`, optimistic `updateValue`, `update` and `updateItem`, plus endpoint-first `remote` and `remoteItem`. An endpoint can acknowledge an optimistic edit or supply its replacement. Remote-first edits use `MutationApplication.NoChange` or `MutationApplication.Update`.
+- `remote` runs the endpoint, then waits for a full refresh from the first page. If the refresh fails, the caller still receives the endpoint output. Check `bucket.error` for the load error. The previous snapshot and cursor remain usable.
+- `updateItem` edits one entry optimistically. The endpoint receives the original input. A missing entry or snapshot skips the edit and still lets the endpoint return an output. Optimistic confirmations do not trigger a refresh.
+- `MutationConfirmation.updated(saved)` publishes and returns the server value. Supply `returning = ...` to choose another output, including `Unit`. `MutationConfirmation.Acknowledged` keeps the optimistic value and returns `Unit`.
+- If saving a confirmation fails, the confirmation stays visible and `persistenceError` carries the storage error. Avoid submitting the endpoint again. Explicit reads cannot overwrite an unsaved confirmation. Paging retries the write before merging.
 
-Edits run in submission order. A failure before confirmation throws and rolls back the prior publication and any successful optimistic write. Mutation failures never replace a load error. A confirmed edit stays visible if persistence fails. Handle `MutationResult.CompletedWithPersistenceFailure` without resubmitting the edit. Explicit local reads still run but cannot overwrite the unsaved confirmation. Paging retries that write before merging another page. Reset supersedes older work, and a failed reset restores the committed value, error, freshness and cursor.
+For local or remote buckets, `MutationScope` provides local edits. A single operation can be the entire builder result.
+
+```kotlin
+val counter = Bucket(LocalSource.memory(0)) {
+    updateValue { count, delta: Int -> count + delta }
+}
+counter.mutations(2)
+check(counter.value.get() == 2)
+```
+
+`updateValue` preserves an available nullable result. Use `update` to return `Availability.Unavailable` for explicit removal. `noChange<Unit>()` completes without editing. Call operations with a `Unit` input using empty parentheses. Only `RemoteMutationScope` provides endpoint callbacks.
+
+Operations on one bucket run in order, including the refresh after a successful endpoint. Failures before confirmation throw and roll back any owned edit and completed optimistic write. Reset revokes older work, while an endpoint already in progress can still return its output. A failed reset restores the committed value, error, freshness and cursor.
 
 ## Derived values and relationships
 
@@ -309,7 +326,7 @@ val rows = Composition(resolved) { pair ->
 rows.load()
 ```
 
-[Relationships](src/commonMain/kotlin/Relationships.kt) share a lookup per distinct ID. A pending replacement keeps the last complete pair. Loading again retries failed lookups. A full remote refresh invalidates the cache, even when the root compares equal.
+[Relationships](src/commonMain/kotlin/Relationships.kt) share a lookup per distinct ID. A pending replacement keeps the last complete pair. Loading again retries failed lookups. A full remote refresh, including one triggered by a `remote` mutation, invalidates the cache even when the root compares equal.
 
 Close compositions when observation ends. Close a bucket to stop its background loads and invalidation collector. Reset keeps subscriptions alive. Cancel the supplied relationship scope when its owner ends. Treat snapshots as immutable and make callbacks safe for concurrent callers. Shared fetches run on `Dispatchers.Default`.
 
@@ -329,7 +346,7 @@ To verify the publication, build a file-based Maven repository in `build/repo`, 
 
 ```sh
 ./gradlew publish
-./gradlew -p tests/consumer -PcontinuumVersion=0.0.2 :network:run :app:assembleDebug
+./gradlew -p tests/consumer -PcontinuumVersion=0.0.3-SNAPSHOT :network:run :app:assembleDebug
 ```
 
 Pass `-PcontinuumRepo=<url>` to the second command to test a hosted repository. Use `./gradlew publishToMavenLocal` to install the modules for projects using `mavenLocal()`.

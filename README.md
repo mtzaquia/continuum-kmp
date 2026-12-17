@@ -2,9 +2,67 @@
 
 Continuum shares a current snapshot between readers. A bucket can read local storage, refresh from a service, page through results and apply typed edits. Observers stay subscribed across load failures and resets.
 
-This Kotlin port tracks [Continuum](https://github.com/mtzaquia/continuum). The implementation and tests live in `commonMain` and `commonTest`. Gradle targets Android and Kotlin/Native for ARM64 iOS devices and simulators. Swift export and Swift packages are outside this project's current scope.
+This Kotlin port tracks [Continuum](https://github.com/mtzaquia/continuum). The implementation and tests live in `commonMain` and `commonTest`. Gradle targets Android, the JVM and Kotlin/Native for ARM64 iOS devices and simulators. Swift export and Swift packages are outside this project's current scope.
 
 The [compatibility review](docs/parity.md) identifies the exact Swift revision, maps each Swift suite to the Kotlin tests and explains the differences in observation, lifetime and diagnostics.
+
+## Installation
+
+Continuum publishes to a public Maven repository hosted on GitHub. Downloads require no credentials. Android requires API 23 or newer. Target JVM 17 or later for Android and Kotlin/JVM modules.
+
+### Gradle
+
+Add the repository alongside your existing repositories in `settings.gradle.kts`.
+
+```kotlin
+dependencyResolutionManagement {
+    repositories {
+        google()
+        mavenCentral()
+        maven("https://raw.githubusercontent.com/mtzaquia/continuum-kmp/refs/heads/zaquia/maven") {
+            content { includeGroup("io.github.mtzaquia") }
+        }
+    }
+}
+```
+
+In an Android or Kotlin/JVM module's `build.gradle.kts`, add the dependency below. Gradle selects the Android AAR or JVM JAR for the consuming module.
+
+```kotlin
+dependencies {
+    implementation("io.github.mtzaquia:continuum:0.0.2")
+}
+```
+
+For Kotlin Multiplatform, add the same dependency to `commonMain`.
+
+```kotlin
+kotlin {
+    sourceSets.commonMain.dependencies {
+        implementation("io.github.mtzaquia:continuum:0.0.2")
+    }
+}
+```
+
+### Maven
+
+For a JVM project, add the repository and the JVM artifact to `pom.xml`.
+
+```xml
+<repositories>
+  <repository>
+    <id>continuum</id>
+    <url>https://raw.githubusercontent.com/mtzaquia/continuum-kmp/refs/heads/zaquia/maven</url>
+  </repository>
+</repositories>
+<dependencies>
+  <dependency>
+    <groupId>io.github.mtzaquia</groupId>
+    <artifactId>continuum-jvm</artifactId>
+    <version>0.0.2</version>
+  </dependency>
+</dependencies>
+```
 
 ## Start with a bucket
 
@@ -257,15 +315,24 @@ Close compositions when observation ends. Close a bucket to stop its background 
 
 ## Build and verify
 
-Use the Gradle wrapper with JDK 21 or later and Android SDK 37. The Android library targets JVM 17 bytecode so apps targeting JVM 17 can call its inline functions. The iOS tasks require Xcode and an ARM64 Mac.
+Use the Gradle wrapper with JDK 21 or later and Android SDK 37. The iOS tasks require Xcode and an ARM64 Mac.
 
 ```sh
-./gradlew testAndroidHostTest assembleAndroidMain
+./gradlew jvmTest testAndroidHostTest assembleAndroidMain
 ./gradlew iosSimulatorArm64Test compileKotlinIosArm64
 ./gradlew checkApi -I tests/api/check.gradle.kts
 ```
 
-The Android library is written to `build/outputs/aar/continuum.aar`. For runnable examples, see the [shared tests](src/commonTest/kotlin). The optional API check compiles [consumer code](tests/api/Accepted.kt) against the Android library with no access to internal declarations. It also checks that the compiler rejects every marked misuse in [Rejected.kt](tests/api/Rejected.kt).
+For runnable examples, see the [shared tests](src/commonTest/kotlin). The optional API check compiles [consumer code](tests/api/Accepted.kt) against the Android library with no access to internal declarations. It also checks that the compiler rejects every marked misuse in [Rejected.kt](tests/api/Rejected.kt).
+
+To verify the publication, build a file-based Maven repository in `build/repo`, then run the [standalone consumer](tests/consumer). Its JVM networking module and Android app depend on the same coordinates. Set `ANDROID_HOME` to your SDK for the standalone build.
+
+```sh
+./gradlew publish
+./gradlew -p tests/consumer -PcontinuumVersion=0.0.2 :network:run :app:assembleDebug
+```
+
+Pass `-PcontinuumRepo=<url>` to the second command to test a hosted repository. Use `./gradlew publishToMavenLocal` to install the modules for projects using `mavenLocal()`.
 
 ## Diagnostics
 

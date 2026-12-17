@@ -1,0 +1,67 @@
+name: Publish snapshot
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: continuum-maven
+  queue: max
+
+jobs:
+  publish:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: gradle
+
+      - name: Read the Gradle version
+        shell: bash
+        run: |
+          version=$(./gradlew -q properties --property version | sed -n 's/^version: //p')
+          test -n "$version"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      - name: Run shared tests on JVM and Android
+        run: ./gradlew jvmTest testAndroidHostTest
+
+      # Start from existing metadata so Gradle increments snapshot build numbers.
+      - name: Check out the public Maven repository
+        if: endsWith(env.VERSION, '-SNAPSHOT')
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: zaquia/maven
+          path: build/repo
+
+      - name: Stage publications and test JVM and Android consumers
+        if: endsWith(env.VERSION, '-SNAPSHOT')
+        run: |
+          ./gradlew publish
+          ./gradlew -p tests/consumer -PcontinuumVersion="$VERSION" :network:run :app:assembleDebug
+
+      - name: Publish only snapshot artifacts and Maven metadata
+        if: endsWith(env.VERSION, '-SNAPSHOT')
+        working-directory: build/repo
+        run: |
+          for module in continuum continuum-android continuum-jvm continuum-iosarm64 continuum-iossimulatorarm64; do
+            dir="io/github/mtzaquia/$module"
+            git add -- "$dir/$VERSION" "$dir"/maven-metadata.xml*
+            if git diff --cached --quiet -- "$dir/$VERSION"; then
+              echo "Missing new snapshot for $module" >&2
+              exit 1
+            fi
+          done
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m "Publish $VERSION from $GITHUB_SHA"
+          git push origin HEAD:zaquia/maven

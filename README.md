@@ -8,7 +8,9 @@ The [compatibility review](docs/parity.md) identifies the exact Swift revision, 
 
 ## Installation
 
-The latest published build is [0.0.2](https://github.com/mtzaquia/continuum-kmp/tree/v0.0.2#typed-mutations). The examples below describe development on `main`. Named mutations and `markStale()` require [building this checkout](#build-and-verify) as `0.0.3-SNAPSHOT`.
+Use `0.0.3-SNAPSHOT` for the API on `main`, including named mutations and `markStale()`. For a fixed release, use [0.0.2 and its matching examples](https://github.com/mtzaquia/continuum-kmp/tree/v0.0.2#typed-mutations).
+
+The [snapshot workflow](.github/workflows/snapshots.yml) publishes each push to `main` after the tests and consumer builds pass, while the project version ends in `-SNAPSHOT`. The same snapshot coordinate can resolve to a newer build. Use `--refresh-dependencies` with Gradle or `-U` with Maven to check for updates.
 
 Continuum publishes to a public Maven repository hosted on GitHub. Downloads require no credentials. Android requires API 23 or newer. Target JVM 17 or later for Android and Kotlin/JVM modules.
 
@@ -32,7 +34,7 @@ In an Android or Kotlin/JVM module's `build.gradle.kts`, add the dependency belo
 
 ```kotlin
 dependencies {
-    implementation("io.github.mtzaquia:continuum:0.0.2")
+    implementation("io.github.mtzaquia:continuum:0.0.3-SNAPSHOT")
 }
 ```
 
@@ -41,7 +43,7 @@ For Kotlin Multiplatform, add the same dependency to `commonMain`.
 ```kotlin
 kotlin {
     sourceSets.commonMain.dependencies {
-        implementation("io.github.mtzaquia:continuum:0.0.2")
+        implementation("io.github.mtzaquia:continuum:0.0.3-SNAPSHOT")
     }
 }
 ```
@@ -61,7 +63,7 @@ For a JVM project, add the repository and the JVM artifact to `pom.xml`.
   <dependency>
     <groupId>io.github.mtzaquia</groupId>
     <artifactId>continuum-jvm</artifactId>
-    <version>0.0.2</version>
+    <version>0.0.3-SNAPSHOT</version>
   </dependency>
 </dependencies>
 ```

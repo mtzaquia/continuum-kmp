@@ -5,7 +5,7 @@ import kotlinx.coroutines.sync.withLock
 
 /** Each reset starts a new lane. Endpoints in older lanes may finish but have lost publication rights. */
 internal class Mutations<T>(private val state: BucketState<T>, private val loads: Loading<T>) {
-    suspend fun <O> run(action: suspend MutationExecution<T>.() -> MutationResult<O>): MutationResult<O> {
+    suspend fun <O> run(action: suspend MutationExecution<T>.() -> O): O {
         currentCoroutineContext().ensureActive()
         state.scope.ensureActive()
         val done = CompletableDeferred<Unit>()
@@ -78,7 +78,7 @@ internal class Mutations<T>(private val state: BucketState<T>, private val loads
                 }
                 // A retaining store must see the committed snapshot before reset.
                 if (previous.stored != null) {
-                    state.write(PaginatedLocalWrite.Replace(previous.stored))
+                    restore(previous.stored)
                     lane.rollback = previous.copy(stored = null)
                     ensureActive()
                 }
@@ -103,6 +103,15 @@ internal class Mutations<T>(private val state: BucketState<T>, private val loads
         }
     }
 
+    private suspend fun restore(stored: Availability<T>) {
+        try {
+            state.write(PaginatedLocalWrite.Replace(stored))
+        } catch (failure: Exception) {
+            state.persistenceFailure("rollback", failure)
+            throw failure
+        }
+    }
+
     private suspend fun rollback(lane: Lane<T>, committing: Boolean = false) = withContext(NonCancellable) {
         val stored = state.gate.withLock {
             if (state.lane !== lane) return@withContext
@@ -115,9 +124,9 @@ internal class Mutations<T>(private val state: BucketState<T>, private val loads
         }
         if (stored != null) {
             try {
-                state.write(PaginatedLocalWrite.Replace(stored))
-            } catch (failure: Exception) {
-                state.failure("rollback write", failure)
+                restore(stored)
+            } catch (_: Exception) {
+                // The store failure has been reported. Preserve the original mutation error.
             } finally {
                 state.gate.withLock { state.finishCommit() }
             }
@@ -155,7 +164,7 @@ internal class Mutations<T>(private val state: BucketState<T>, private val loads
             state.gate.withLock { lane.rollback = null }
         }
 
-        override suspend fun confirm(edit: (Availability<T>) -> Availability<T>): Throwable? {
+        override suspend fun confirm(edit: (Availability<T>) -> Availability<T>) {
             // Once the endpoint has returned a confirmation, caller cancellation can no
             // longer reject that edit. A reset still revokes this lane's right to publish.
             val proposed = withContext(NonCancellable) {
@@ -166,16 +175,8 @@ internal class Mutations<T>(private val state: BucketState<T>, private val loads
                     lane.rollback = null
                     result
                 }
-            } ?: return null
-            return try {
-                persist(proposed, null)
-                null
-            } catch (failure: Exception) {
-                currentCoroutineContext().ensureActive()
-                if (state.gate.withLock { state.lane !== lane }) return null
-                state.failure("confirmed write", failure)
-                failure
-            }
+            } ?: return
+            persist(proposed, null, confirmed = true)
         }
 
         private fun publish(value: Availability<T>, confirmed: Boolean) {
@@ -191,10 +192,17 @@ internal class Mutations<T>(private val state: BucketState<T>, private val loads
             state.beginCommit()
         }
 
-        private suspend fun persist(value: Availability<T>, prior: Availability<T>?) {
+        private suspend fun persist(value: Availability<T>, prior: Availability<T>?, confirmed: Boolean = false) {
             var committed: Availability<T>? = null
             try {
                 committed = if (state.store == null) value else state.write(PaginatedLocalWrite.Replace(value))
+            } catch (failure: Exception) {
+                if (!confirmed) throw failure
+                // The commit barrier still protects this lane. Keep the confirmed publication
+                // and request validation before a waiting reset or load can proceed.
+                state.markStale()
+                state.persistenceFailure("persist-confirmation", failure)
+                currentCoroutineContext().ensureActive()
             } finally {
                 withContext(NonCancellable) {
                     state.gate.withLock {

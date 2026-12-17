@@ -282,14 +282,14 @@ class PostEdits(scope: RemoteMutationScope<IdentifiedList<Int, Post>>) {
 val editable = Bucket(pages, mutations = ::PostEdits)
 editable.load()
 val create: Mutation<String, Post> = editable.mutations.create
-val created: Post = create("Draft").output
-val (id, persistenceError) = editable.mutations.rename(Rename(7, "New title"))
+val created: Post = create("Draft")
+val id: Int = editable.mutations.rename(Rename(7, "New title"))
 ```
 
 - `remote` runs the endpoint, then waits for a full refresh from the first page. If the refresh fails, the caller still receives the endpoint output. Check `bucket.error` for the load error. The previous snapshot and cursor remain usable. The bucket stays stale, so the next automatic load retries only the refresh.
 - `updateItem` edits one entry optimistically. The endpoint receives the original input. A missing entry or snapshot skips the edit and still lets the endpoint return an output. Optimistic confirmations do not trigger a refresh.
 - `MutationConfirmation.updated(saved)` publishes and returns the server value. Supply `returning = ...` to choose another output, including `Unit`. `MutationConfirmation.Acknowledged` keeps the optimistic value and returns `Unit`.
-- If saving a confirmation fails, the confirmation stays visible and `persistenceError` carries the storage error. Avoid submitting the endpoint again. Explicit reads cannot overwrite an unsaved confirmation. Paging retries the write before merging.
+- If saving a confirmation fails, the call still returns its output. The bucket logs the write failure, keeps the confirmed value and load error, and marks itself stale. The next automatic load retries the refresh without repeating the endpoint. Explicit reads cannot overwrite an unsaved confirmation. Paging retries the write before merging.
 
 For local or remote buckets, `MutationScope` provides local edits. A single operation can be the entire builder result.
 
@@ -367,6 +367,8 @@ Pass `-PcontinuumRepo=<url>` to the second command to test a hosted repository. 
 
 ## Diagnostics
 
-The default artifact compiles out diagnostic emission. The Android KMP library has a single variant, so enable diagnostic code explicitly for a development build with `-PcontinuumDiagnostics=true`. Leave this property unset for distribution.
+All builds report failed confirmation and rollback writes to standard output, even with debugging off. These reports include the write kind and exception type. They omit the bucket name and error message.
+
+The default artifact compiles out optional diagnostics. The Android KMP library has a single variant, so enable diagnostic code explicitly for a development build with `-PcontinuumDiagnostics=true`. Leave this property unset for distribution.
 
 In that build, `Continuum.debug` still defaults to `Off`. Select `Continuum.DebugLogLevel.Normal` to see requests, shared work, freshness, results and failures. Select `Trace` to include setup, source and persistence steps. Events go to standard output. Nested work inherits its operation ID and joined requests identify the active operation. Names are escaped. Use static names without private data. Values, keys, cursors and error messages stay out of the log.

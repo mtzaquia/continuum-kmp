@@ -10,5 +10,5 @@ suspend fun displayName(): String = profile().use { name ->
 
 suspend fun renameProfile(input: String): String = profile().use { source ->
     source.load()
-    source.mutations.rename(input).output
+    source.mutations.rename(input)
 }

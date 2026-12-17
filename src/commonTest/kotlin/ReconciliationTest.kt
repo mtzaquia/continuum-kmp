@@ -117,8 +117,7 @@ class ReconciliationTest {
         )
         bucket.load()
         val result = bucket.mutations.confirm()
-        assertSame(failure, result.persistenceError)
-        assertEquals(3, result.output)
+        assertEquals(3, result)
         assertFails { bucket.reset() }
         reject = false
         assertFails { bucket.mutations.fail() }
@@ -150,7 +149,7 @@ class ReconciliationTest {
                 mutations = { updateValue({ old, _: Int -> old }) { MutationConfirmation.updated(it) } },
             )
             bucket.load(LoadPolicy.Local)
-            assertNotNull(bucket.mutations(2).persistenceError)
+            assertEquals(2, bucket.mutations(2))
             val refresh = async { bucket.load(policy) }
             writing.await()
             assertEquals(2, bucket.value.get())
@@ -227,7 +226,7 @@ class ReconciliationTest {
             assertTrue(bucket.isLoading)
             if (loadFirst) { refreshing.complete(2); load.await() }
             endpoint.complete(10)
-            assertEquals(10, edit.await().output)
+            assertEquals(10, edit.await())
             if (!loadFirst) load.await()
             assertEquals(12, bucket.value.get())
             assertNull(bucket.error)

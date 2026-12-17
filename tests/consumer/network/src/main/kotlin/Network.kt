@@ -15,8 +15,8 @@ fun main() = runBlocking {
     profile().use { source ->
         source.load()
         check(source.snapshots.value.value.getOrElse { error("Missing name") } == "Ada")
-        val (name, failure) = source.mutations.rename(" Grace ")
-        check(name == "Grace" && failure == null)
+        val name: String = source.mutations.rename(" Grace ")
+        check(name == "Grace")
         check(source.value.get() == name)
         source.markStale()
         check(source.value.get() == name)

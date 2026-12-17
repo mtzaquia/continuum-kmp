@@ -72,7 +72,7 @@ class MutationTest {
         assertNull(bucket.error)
     }
 
-    @Test fun storeCancellationAfterConfirmationIsPersistenceFailure() = scenario {
+    @Test fun storeCancellationPreservesOutputAndRequiresValidation() = scenario {
         val bucket = Bucket(
             remote = RemoteSource.snapshot { 1 },
             local = LocalSource.read({ Available(1) }) {
@@ -83,11 +83,12 @@ class MutationTest {
         )
         bucket.load()
         val result = bucket.mutations(5)
-        assertEquals(5, result.output)
-        assertIs<CancellationException>(result.persistenceError)
+        assertEquals(5, result)
         assertNull(bucket.error)
         bucket.load(LoadPolicy.Local)
         assertEquals(5, bucket.value.get())
+        bucket.load()
+        assertEquals(1, bucket.value.get())
     }
 
     @Test fun cancellingConfirmedWriteKeepsTheServerValue() = scenario {
@@ -110,20 +111,49 @@ class MutationTest {
         assertNull(bucket.error)
     }
 
-    @Test fun confirmedClearSurvivesFailedWriteAndAutomaticLoad() = scenario {
-        var reads = 0
-        val bucket = Bucket(
-            remote = RemoteSource.snapshot { 1 },
-            local = LocalSource.read({ reads++; Available(1) }) { check(it.payload.isAvailable); it.payload },
-            mutations = { update({ old, _: Unit -> Available(old) }) {
-                MutationConfirmation.updated(Unavailable)
-            } },
-        )
-        bucket.load()
-        assertNotNull(bucket.mutations(Unit).persistenceError)
-        bucket.load()
-        assertFalse(bucket.isLoaded)
-        assertEquals(2, reads) // Initial load and the optimistic rollback checkpoint.
+    @Test fun failedConfirmationValidatesWithoutRepeatingTheEndpointOrReadingOlderStorage() = scenario {
+        for (confirmation in listOf(Available(7), Unavailable)) {
+            var disk: Availability<Int> = Available(9)
+            var failWrites = false
+            var endpoints = 0
+            var loads = 0
+            var reads = 0
+            val bucket = Bucket(
+                remote = RemoteSource.snapshot { ++loads },
+                local = LocalSource.read({ reads++; disk }) {
+                    check(!failWrites)
+                    disk = it.payload
+                    disk
+                },
+            ) {
+                update({ _, _: Unit -> Available(8) }) {
+                    endpoints++
+                    failWrites = true
+                    MutationConfirmation.updated(confirmation, returning = "receipt")
+                }
+            }
+            bucket.load()
+            val receipt: String = bucket.mutations()
+            assertEquals("receipt", receipt)
+            assertEquals(confirmation, bucket.value)
+            assertNull(bucket.error)
+            assertEquals(Available(8), disk)
+            bucket.load(LoadPolicy.Local)
+            assertEquals(confirmation, bucket.value)
+            assertEquals(0, loads)
+            bucket.load()
+            assertEquals(1, loads)
+            assertNotNull(bucket.error)
+            assertEquals(confirmation, bucket.value)
+            failWrites = false
+            bucket.load()
+            assertEquals(Update(Available(2)), bucket.snapshots.value)
+            assertEquals(Available(2), disk)
+            bucket.load()
+            assertEquals(3, reads) // Initial load, rollback checkpoint and explicit read.
+            assertEquals(2, loads)
+            assertEquals(1, endpoints)
+        }
     }
 
     @Test fun replacementAfterClearInheritsCursorAndOriginalValidationTime() = scenario {
@@ -165,7 +195,7 @@ class MutationTest {
         bucket.mutations(1)
         assertEquals(listOf(2, 3), bucket.value.get().ids)
         assertEquals("server", bucket[3].get().label)
-        assertEquals(Item(3, "server"), bucket.mutations(42).output)
+        assertEquals(Item(3, "server"), bucket.mutations(42))
         assertEquals(2, calls)
         assertEquals(2, bucket.value.get().size)
     }
@@ -192,7 +222,7 @@ class MutationTest {
         assertEquals(5, bucket.value.get())
         val second = async(start = CoroutineStart.UNDISPATCHED) { bucket.mutations(1) }
         first.cancelAndJoin()
-        assertEquals(MutationResult(Unit), second.await())
+        assertEquals(Unit, second.await())
         assertEquals(20, bucket.value.get())
         assertEquals(20, disk.get())
     }
@@ -203,7 +233,7 @@ class MutationTest {
                 MutationConfirmation.updated(3, returning = "receipt")
             }
         }
-        assertEquals(MutationResult("receipt"), bucket.mutations())
+        assertEquals("receipt", bucket.mutations())
         assertFalse(bucket.isLoaded)
     }
 }

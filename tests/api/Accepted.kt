@@ -23,8 +23,8 @@ private suspend fun <Feed> editFeed(feed: Feed)
     val post: Availability<Post> = feed[7]
     if (feed.pagination.hasNextPage) feed.loadNext()
     val create: Mutation<String, Post> = feed.mutations.create
-    val (created, failure) = create("hello")
-    val result: MutationResult<Int> = feed.mutations.rename(Rename(7, "edited"))
+    val created: Post = create("hello")
+    val result: Int = feed.mutations.rename(Rename(7, "edited"))
     feed.mutations.clear()
 }
 
@@ -36,7 +36,7 @@ private suspend fun consumer(scope: CoroutineScope) {
     val changed = Bucket(RemoteSource.snapshot { "draft" }) {
         updateValue({ _, title: String -> title }) { MutationConfirmation.updated(it.trim()) }
     }
-    val title: String = changed.mutations(" edited ").output
+    val title: String = changed.mutations(" edited ")
     val local: Bucket<String?, LoadingKind.Local> = Bucket(LocalSource.memory(initialValue = null))
     local.load(LoadPolicy.Local)
     val source: Source<String?> = local

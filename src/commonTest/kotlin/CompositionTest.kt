@@ -41,7 +41,7 @@ class CompositionTest {
                 source.snapshots.first { it.value.get().size == 2 }
                 assertEquals(Available("xx"), source[2])
                 assertFalse(view.pagination.hasNextPage)
-                assertEquals(MutationResult(Unit), view.mutations(3))
+                assertEquals(Unit, view.mutations(3))
                 assertEquals(Available("ONE"), view[3])
                 view.load(LoadPolicy.Remote)
                 assertEquals(Available("one"), view[3])

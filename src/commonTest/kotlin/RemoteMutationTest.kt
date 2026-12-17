@@ -23,11 +23,11 @@ class RemoteMutationTest {
         }
         val editor: Mutating<PostEdits> = feeds["a"]
         val rename = editor.mutations.rename
-        assertEquals(Post(1, "new"), rename(Rename(1, " new ")).output)
+        assertEquals(Post(1, "new"), rename(Rename(1, " new ")))
         assertEquals("new", feeds["a"][1].get().title)
         assertEquals("b", feeds["b"][1].get().title)
         feeds["a"].reset()
-        assertEquals(1, editor.mutations.create(Post(1, "a")).output)
+        assertEquals(1, editor.mutations.create(Post(1, "a")))
         rename(Rename(1, "again"))
         assertEquals("again", feeds["a"][1].get().title)
         editor.mutations.clear()
@@ -52,9 +52,8 @@ class RemoteMutationTest {
             }
         }
         bucket.load()
-        val (id, failure) = bucket.mutations(" draft ")
+        val id: Int = bucket.mutations(" draft ")
         assertEquals(7, id)
-        assertNull(failure)
         assertEquals(Post(7, "draft"), bucket.value.get().single())
         assertEquals(2, disk.size)
     }
@@ -67,7 +66,7 @@ class RemoteMutationTest {
             updateValue({ _, n: Int -> n }) { MutationConfirmation.updated(it + 1) }
         }
         bucket.load()
-        assertEquals(MutationResult(3), bucket.mutations(2))
+        assertEquals(3, bucket.mutations(2))
         assertEquals(30, bucket.value.get())
     }
 
@@ -86,7 +85,7 @@ class RemoteMutationTest {
             }
             bucket.load()
             bucket.loadNext()
-            assertEquals(MutationResult("receipt"), bucket.mutations())
+            assertEquals("receipt", bucket.mutations())
             assertSame(if (fails) failure else null, bucket.error)
             assertEquals(if (fails) listOf(1, 2) else listOf(10), bucket.value.get())
             bucket.loadNext()
@@ -101,7 +100,7 @@ class RemoteMutationTest {
             local = LocalSource.read({ Available(1) }) { throw failure },
         ) { remote { _: Unit -> "receipt" } }
         bucket.load()
-        assertEquals(MutationResult("receipt"), bucket.mutations())
+        assertEquals("receipt", bucket.mutations())
         assertSame(failure, bucket.error)
         assertEquals(1, bucket.value.get())
     }
@@ -167,7 +166,7 @@ class RemoteMutationTest {
             assertEquals(duringRefresh, bucket.isLoading)
             bucket.reset()
             finish.complete(42)
-            assertEquals(MutationResult(42), edit.await())
+            assertEquals(42, edit.await())
             assertEquals(if (duringRefresh) 1 else 0, loads)
             assertTrue(bucket.snapshots.value.idle)
         }
@@ -189,7 +188,7 @@ class RemoteMutationTest {
         val newer = async { bucket.load(LoadPolicy.Remote) }
         writing.await()
         endpoint.complete(1)
-        try { assertEquals(1, first.await().output) } finally { commit.complete(Unit) }
+        try { assertEquals(1, first.await()) } finally { commit.complete(Unit) }
         newer.await()
         assertEquals(2, bucket.value.get())
     }

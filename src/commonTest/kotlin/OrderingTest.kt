@@ -229,7 +229,7 @@ class OrderingTest {
         val second = async(start = CoroutineStart.UNDISPATCHED) { bucket.mutations(2) }
         bucket.reset()
         reply.complete(Unit)
-        assertEquals(MutationResult(10), first.await())
+        assertEquals(10, first.await())
         assertFailsWith<CancellationException> { second.await() }
         assertEquals(listOf(1), planned)
         assertFalse(bucket.isLoaded)

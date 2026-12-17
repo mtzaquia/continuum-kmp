@@ -102,7 +102,7 @@ private suspend fun invalid() {
     Bucket(LocalSource.memory(IdentifiedList(listOf(1)) { it })) { updateItem({ i: Int -> i }, { i, _ -> i }) { MutationConfirmation.Acknowledged } } // reject
     Bucket(RemoteSource.snapshot { 1 }) { updateValue<Int, Int>({ _, v -> v }) { MutationConfirmation.Acknowledged } } // reject
     Bucket(RemoteSource.snapshot { 1 }) { updateValue<Int, Int>({ _, v -> v }) { MutationConfirmation.updated("wrong", returning = 1) } } // reject
-    val wrongResult: Int = mutable.mutations(1).output // reject
+    val wrongResult: Int = mutable.mutations(1) // reject
     mutable.mutations() // reject
     RemoteSource.initial<Int, String>(first = { Page(1, 2) }, next = { Page(1, null) }) // reject
     mutable.reset("key") // reject

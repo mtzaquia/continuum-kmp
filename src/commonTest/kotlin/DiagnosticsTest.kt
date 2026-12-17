@@ -19,7 +19,7 @@ class DiagnosticsTest {
         }
     }
 
-    @Test fun eventsAreLazyAndProductionArtifactsStaySilent() = scenario {
+    @Test fun optionalEventsAreLazyAndCompileOutOfProduction() = scenario {
         capture { lines ->
             var built = 0
             for (level in Continuum.DebugLogLevel.entries) {
@@ -29,6 +29,45 @@ class DiagnosticsTest {
             }
             assertEquals(if (DIAGNOSTICS) 3 else 0, built)
             assertEquals(if (DIAGNOSTICS) listOf("normal", "normal", "trace") else emptyList(), lines.value)
+        }
+    }
+
+    @Test fun confirmationAndRollbackFailuresAreRedactedEvenWithDiagnosticsOff() = scenario {
+        capture { lines ->
+            Continuum.debug = Off
+            for (reject in listOf(false, true)) {
+                val denied = IllegalStateException("private-endpoint")
+                val bucket = Bucket(
+                    name = "private-account",
+                    local = LocalSource.read({ Availability.Available("private-old") }) {
+                        if (it.payload.get() != "private-edit") throw CancellationException("private-store")
+                        it.payload
+                    },
+                    remote = RemoteSource.snapshot { "private-refresh" },
+                ) {
+                    updateValue({ _, input: String -> input }) {
+                        if (reject) throw denied
+                        MutationConfirmation.updated("private-saved", returning = "private-receipt")
+                    }
+                }
+                bucket.load()
+                if (reject) {
+                    assertSame(denied, assertFails { bucket.mutations("private-edit") })
+                    assertEquals("private-old", bucket.value.get())
+                } else {
+                    assertEquals("private-receipt", bucket.mutations("private-edit"))
+                    assertEquals("private-saved", bucket.value.get())
+                }
+                assertNull(bucket.error)
+            }
+            assertEquals(2, lines.value.size)
+            for ((line, kind) in lines.value.zip(listOf("persist-confirmation", "rollback"))) {
+                assertContains(line, "[persistence]")
+                assertContains(line, "$kind failed")
+                assertContains(line, "error=CancellationException")
+                assertFalse("private-" in line)
+                assertEquals(DIAGNOSTICS, "instance=" in line)
+            }
         }
     }
 

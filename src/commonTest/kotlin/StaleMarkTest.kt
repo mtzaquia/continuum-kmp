@@ -211,7 +211,7 @@ class StaleMarkTest {
             assertFailsWith<IllegalStateException> { bucket.mutations(true) }
             bucket.load()
             assertEquals(0, loads)
-            assertEquals(MutationResult(42), bucket.mutations(false))
+            assertEquals(42, bucket.mutations(false))
             assertNotNull(bucket.error)
             assertEquals(9, bucket.value.get())
             bucket.load()

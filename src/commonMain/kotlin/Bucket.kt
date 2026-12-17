@@ -75,7 +75,7 @@ abstract class Bucket<T, R : LoadingKind> internal constructor(
 
     internal fun requestValidation() = state.markStale()
     internal suspend fun requestPage() = state.perform("next-page") { loads.next() }
-    internal suspend fun <O> submit(action: suspend MutationExecution<T>.() -> MutationResult<O>) =
+    internal suspend fun <O> submit(action: suspend MutationExecution<T>.() -> O) =
         state.perform("mutate") { edits.run(action) }
 
     override suspend fun reset() = state.perform("reset") { edits.reset() }
@@ -206,7 +206,16 @@ internal class BucketState<T>(
     var commit: CompletableDeferred<Unit>? = null
         private set
     private val io = Mutex()
-    val identity = if (DIAGNOSTICS) "bucket=\"${name.escapedName()}\" instance=${Continuum.newId()}" else ""
+    private val instance = if (DIAGNOSTICS) Continuum.newId() else ""
+    val identity = if (DIAGNOSTICS) "bucket=\"${name.escapedName()}\" instance=$instance" else ""
+
+    // These writes can leave storage out of sync. Never include the configured name or error message.
+    suspend fun persistenceFailure(action: String, error: Throwable) {
+        val operation = if (DIAGNOSTICS) currentCoroutineContext()[OperationId]?.id else null
+        val prefix = if (operation == null) "" else "[op:$operation]"
+        val context = if (DIAGNOSTICS) " instance=$instance" else ""
+        Continuum.sink.value("[persistence]$prefix $action failed$context error=${error::class.simpleName}")
+    }
 
     suspend inline fun log(category: String, trace: Boolean = false, event: () -> String) {
         Continuum.emit(trace) {

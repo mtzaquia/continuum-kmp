@@ -241,7 +241,7 @@ class PaginationTest {
             } },
         )
         bucket.load()
-        assertNotNull(bucket.mutations(5).persistenceError)
+        assertEquals(listOf(5), bucket.mutations(5))
         bucket.load(LoadPolicy.Local)
         assertFails { bucket.loadNext() }
         assertEquals(Available(listOf(5)), bucket.value)
@@ -255,5 +255,9 @@ class PaginationTest {
         assertEquals(disk, bucket.value)
         assertIs<PaginatedLocalWrite.InitialPage<*>>(writes.first())
         assertEquals(4, writes.count { it is PaginatedLocalWrite.Replace })
+        // Repairing storage while paging still leaves the first page stale.
+        bucket.load()
+        assertEquals(listOf(1), bucket.value.get())
+        assertTrue(bucket.pagination.hasNextPage)
     }
 }

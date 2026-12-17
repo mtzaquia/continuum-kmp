@@ -1,9 +1,19 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
+    `maven-publish`
     kotlin("multiplatform") version "2.5.0"
     //noinspection AndroidGradlePluginVersion
     id("com.android.kotlin.multiplatform.library") version "9.4.1"
+}
+
+group = "io.github.mtzaquia"
+version = "0.0.2"
+
+publishing {
+    repositories {
+        maven { url = uri(layout.buildDirectory.dir("repo")) }
+    }
 }
 
 kotlin {
@@ -16,8 +26,16 @@ kotlin {
         withHostTest {}
     }
 
-    iosArm64()
-    iosSimulatorArm64()
+    jvm {
+        compilerOptions { jvmTarget.set(JvmTarget.JVM_17) }
+    }
+
+    // Keep the publishing machine's checkout path out of the native libraries.
+    listOf(iosArm64(), iosSimulatorArm64()).forEach { target ->
+        target.compilerOptions {
+            freeCompilerArgs.add("-Xklib-relative-path-base=${projectDir.absolutePath}")
+        }
+    }
 
     // The Android KMP plugin produces a single variant. Opt in only for development artifacts.
     val diagnostics = providers.gradleProperty("continuumDiagnostics").orNull.toBoolean()

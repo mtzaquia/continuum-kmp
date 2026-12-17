@@ -1,5 +1,6 @@
 package com.mtzaquia.continuum
 
+import kotlinx.atomicfu.atomic
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.sync.Mutex
@@ -72,6 +73,7 @@ abstract class Bucket<T, R : LoadingKind> internal constructor(
         }
     }
 
+    internal fun requestValidation() = state.markStale()
     internal suspend fun requestPage() = state.perform("next-page") { loads.next() }
     internal suspend fun <O> submit(action: suspend MutationExecution<T>.() -> MutationResult<O>) =
         state.perform("mutate") { edits.run(action) }
@@ -102,6 +104,7 @@ open class RemoteBucket<T> internal constructor(
     remote: RemoteSource<T, LoadingKind.Remote>,
 ) : Bucket<T, LoadingKind.Remote>(name, local, remote), RemoteLoading {
     override suspend fun load(policy: LoadPolicy) = request(policy)
+    override fun markStale() = requestValidation()
 }
 
 abstract class PaginatedBucket<T, R : LoadingKind.Paginated> internal constructor(
@@ -126,6 +129,7 @@ open class RemotePaginatedBucket<T> internal constructor(
     remote: RemoteSource<out T, LoadingKind.RemotePaginated>,
 ) : PaginatedBucket<T, LoadingKind.RemotePaginated>(name, local.local, remote), RemoteLoading {
     override suspend fun load(policy: LoadPolicy) = request(policy)
+    override fun markStale() = requestValidation()
 }
 
 class MutableLocalBucket<T, M> internal constructor(
@@ -168,6 +172,8 @@ internal class Lane<T>(var rollback: Rollback<T>? = null) {
     var reset: Job? = null
 }
 
+internal class StaleMark
+
 /** The gate protects decisions and publication. Only the I/O mutex spans calls to storage. */
 internal class BucketState<T>(
     val name: String,
@@ -176,6 +182,15 @@ internal class BucketState<T>(
 ) {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val gate = Mutex()
+
+    // markStale is synchronous and may race a commit. Clear only the mark that work started with.
+    private val mark = atomic<StaleMark?>(null)
+    val staleMark get() = mark.value
+    fun markStale() { mark.value = StaleMark() }
+    fun clearMark(startedWith: StaleMark?) {
+        if (startedWith != null) mark.compareAndSet(startedWith, null)
+    }
+
     // Keep storage behavior, not the configuration that owns the original seed.
     val store = local.store
     val append = local.append

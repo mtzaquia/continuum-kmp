@@ -51,10 +51,11 @@ internal class Mutations<T>(private val state: BucketState<T>, private val loads
     suspend fun reset(): Unit = coroutineScope {
         val done = CompletableDeferred<Unit>()
         val job = currentCoroutineContext().job
-        val lane = state.afterCommit {
+        val (lane, mark) = state.afterCommit {
             state.scope.ensureActive()
             state.log("mutation") { "requested reset" }
             loads.supersede()
+            val mark = state.staleMark
             val old = state.lane
             val next = Lane(old.rollback ?: Rollback(state.published))
             next.reset = job
@@ -62,7 +63,7 @@ internal class Mutations<T>(private val state: BucketState<T>, private val loads
             state.lane = next
             old.reset?.cancel()
             state.clear()
-            next
+            next to mark
         }
         var committing = false
         try {
@@ -87,6 +88,7 @@ internal class Mutations<T>(private val state: BucketState<T>, private val loads
             ensureActive()
             state.gate.withLock {
                 requireOwner(lane)
+                state.clearMark(mark)
                 state.publish(state.published.copy(unsaved = false))
                 state.log("mutation") { "completed reset" }
                 lane.rollback = null

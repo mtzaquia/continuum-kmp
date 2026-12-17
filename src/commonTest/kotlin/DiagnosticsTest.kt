@@ -69,12 +69,14 @@ class DiagnosticsTest {
             bucket.load()
             time += 1250.milliseconds
             bucket.load()
+            bucket.markStale()
+            bucket.load()
             if (DIAGNOSTICS) {
                 val text = lines.value.joinToString()
                 for (field in listOf("stale-after=1.25s", "freshness=unvalidated", "freshness=fresh",
-                    "freshness=stale age=1.25s", "published local", "write completed")) assertContains(text, field)
+                    "freshness=stale age=1.25s", "freshness=stale reason=explicit", "published local", "write completed")) assertContains(text, field)
                 assertEquals(1, lines.value.count { "write started" in it })
-                assertEquals(2, lines.value.count { "completed remote" in it })
+                assertEquals(3, lines.value.count { "completed remote" in it })
             } else assertTrue(lines.value.isEmpty())
         }
     }

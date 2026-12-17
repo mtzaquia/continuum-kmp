@@ -21,6 +21,9 @@ private suspend fun invalid() {
     val indexed = Bucket(LocalSource.memory(IdentifiedList(listOf(1)) { it }))
 
     val localLoader: LocalLoading = local
+    localLoader.markStale() // reject
+    local.markStale() // reject
+    Bucket(query).markStale() // reject
     localLoader.load(LoadPolicy.Remote) // reject
     val remoteLoader: RemoteLoading = snapshot
     remoteLoader.load() // reject
@@ -53,6 +56,8 @@ private suspend fun invalid() {
     view.reset() // reject
     source.loadNext() // reject
     val invalidSource: PaginatedSource<Int> = snapshot // reject
+    source.markStale() // reject
+    derived.markStale() // reject
     source.latest // reject
     local.latest // reject
     Composition(Input(snapshot)) { it }.latest // reject

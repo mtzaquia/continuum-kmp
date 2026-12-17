@@ -34,6 +34,7 @@ fun capabilityMatrix() = buildString {
                         appendLine("    $receiver$expression" + if (allowed) "" else " // reject")
                     }
                     call(".load()", true)
+                    call(".markStale()", kind.startsWith("Remote"))
                     call(".load(LoadPolicy.Local)", true)
                     call(".load(LoadPolicy.Remote)", kind.startsWith("Remote"))
                     call(".loadNext()", kind.endsWith("Paginated"))

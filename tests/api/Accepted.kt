@@ -82,6 +82,7 @@ private suspend fun consumer(scope: CoroutineScope) {
     val resetters: Partitioned<String, Resetting> = feeds
     val session: List<Resetting> = listOf(local, single, query, resetters["a"])
     for (target in session) target.reset()
+    loaders["a"].markStale()
     loaders["a"].load(LoadPolicy.Remote)
     editors["a"].mutations.rename(Rename(7, "new"))
     editFeed(feeds["a"])

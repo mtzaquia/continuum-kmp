@@ -12,7 +12,7 @@ private class Read(var mayPublish: Boolean, val operation: String?) {
     var refresh: Load? = null
 }
 
-private class Fetching(val page: Boolean, val operation: String?) {
+private class Fetching(val page: Boolean, val operation: String?, val mark: StaleMark?) {
     lateinit var task: Load
 }
 
@@ -43,12 +43,14 @@ internal class Loading<T>(private val state: BucketState<T>) {
     }
 
     private fun stale(): Boolean {
+        if (state.staleMark != null) return true
         val interval = state.remote?.staleAfter ?: return false
         val validated = state.published.checkpoint?.validated ?: return true
         return validated.elapsedNow() >= interval
     }
 
     private fun freshness(): String {
+        if (state.staleMark != null) return "freshness=stale reason=explicit"
         val interval = state.remote?.staleAfter ?: return "freshness=unlimited"
         val age = state.published.checkpoint?.validated?.elapsedNow()
         val status = when {
@@ -60,14 +62,26 @@ internal class Loading<T>(private val state: BucketState<T>) {
         return "freshness=$status$elapsed stale-after=${interval.secondsText()}"
     }
 
-    private suspend inline fun <V> ready(waitForCommit: () -> Boolean, decide: () -> V): V {
+    // Page callers handle active fetches themselves. Snapshot callers wait out a
+    // pre-mark fetch, then recheck the queue and share the next validation.
+    private fun pendingLoad(policy: LoadPolicy?): Deferred<*>? {
+        if (policy == null) return null
+        val active = activeFetch
+        val mark = state.staleMark
+        if (policy != LoadPolicy.Local && mark != null && active?.page == false && active.mark !== mark) {
+            return active.task
+        }
+        return state.commit?.takeIf { policy != LoadPolicy.Automatic || active?.page == true }
+    }
+
+    private suspend inline fun <V> ready(policy: LoadPolicy? = null, decide: () -> V): V {
         val lane = state.gate.withLock { state.lane }
         while (true) {
             currentCoroutineContext().ensureActive()
             state.scope.ensureActive()
             state.gate.withLock {
                 if (state.lane !== lane) throw CancellationException("Reset")
-                lane.tail ?: state.commit?.takeIf { waitForCommit() } ?: return decide()
+                lane.tail ?: pendingLoad(policy) ?: return decide()
             }.await()
         }
     }
@@ -76,7 +90,7 @@ internal class Loading<T>(private val state: BucketState<T>) {
         state.log("load") { "requested policy=${policy.toString().lowercase()} established=${state.publication.snapshots.value.value.isAvailable}" }
         var read: Read? = null
         val automatic = policy == LoadPolicy.Automatic
-        val task = ready({ !automatic || activeFetch?.page == true }) {
+        val task = ready(policy) {
             val current = state.published
             val established = current.update.value.isAvailable || current.unsaved
             val fetching = activeFetch?.takeUnless { it.page }
@@ -178,6 +192,7 @@ internal class Loading<T>(private val state: BucketState<T>) {
         val task = state.ifOwnedAfterCommit(lane) {
             if (!state.scope.isActive) return@ifOwnedAfterCommit null
             supersede()
+            state.markStale()
             startFetch(checkNotNull(state.remote).fetch)
         }
         // A successful endpoint keeps its result even if reset cancels this refresh.
@@ -203,7 +218,7 @@ internal class Loading<T>(private val state: BucketState<T>) {
         while (true) {
             var wait: Read? = null
             var retry = false
-            val task = ready({ false }) {
+            val task = ready {
                 val fetching = activeFetch
                 val read = local
                 val current = state.published
@@ -234,7 +249,7 @@ internal class Loading<T>(private val state: BucketState<T>) {
 
     private suspend fun startFetch(fetch: Fetch<T>, base: Published<T>? = null): Load {
         val context = operationContext()
-        val current = Fetching(base != null, context[OperationId]?.id)
+        val current = Fetching(base != null, context[OperationId]?.id, state.staleMark)
         activeFetch = current
         progress()
         current.task = state.scope.async(context) {
@@ -261,6 +276,7 @@ internal class Loading<T>(private val state: BucketState<T>) {
                     try {
                         job.ensureActive()
                         result.fold(onSuccess = {
+                            if (!current.page) state.clearMark(current.mark)
                             local?.mayPublish = false
                             state.publish(it, refresh = base == null)
                             state.log(if (current.page) "pagination" else "load") {

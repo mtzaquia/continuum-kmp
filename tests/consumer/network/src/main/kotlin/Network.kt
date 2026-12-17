@@ -18,5 +18,9 @@ fun main() = runBlocking {
         val (name, failure) = source.mutations.rename(" Grace ")
         check(name == "Grace" && failure == null)
         check(source.value.get() == name)
+        source.markStale()
+        check(source.value.get() == name)
+        source.load()
+        check(source.value.get() == "Ada")
     }
 }

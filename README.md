@@ -8,7 +8,7 @@ The [compatibility review](docs/parity.md) identifies the exact Swift revision, 
 
 ## Installation
 
-The latest published build is [0.0.2](https://github.com/mtzaquia/continuum-kmp/tree/v0.0.2#typed-mutations). The examples below describe development on `main`. Named mutations require [building this checkout](#build-and-verify) as `0.0.3-SNAPSHOT`.
+The latest published build is [0.0.2](https://github.com/mtzaquia/continuum-kmp/tree/v0.0.2#typed-mutations). The examples below describe development on `main`. Named mutations and `markStale()` require [building this checkout](#build-and-verify) as `0.0.3-SNAPSHOT`.
 
 Continuum publishes to a public Maven repository hosted on GitHub. Downloads require no credentials. Android requires API 23 or newer. Target JVM 17 or later for Android and Kotlin/JVM modules.
 
@@ -113,7 +113,7 @@ Accept the narrowest interface your caller needs. A refresh button can take `Rem
 | --- | --- |
 | `Source<T>` | Observe the snapshot, error and progress, look up identified items and call `load()`. |
 | `LocalLoading` | Select `LoadPolicy.Automatic` or `Local` on a local-only bucket. |
-| `RemoteLoading` | Select `Automatic`, `Local` or `Remote` on a remote-backed bucket. |
+| `RemoteLoading` | Select a load policy or call `markStale()` to request validation on the next automatic load. |
 | `Paginating` | Read `pagination`, collect `paginationStates` and call `loadNext()`. |
 | `Mutating<M>` | Call the operations in `mutations`, such as `posts.mutations.create(draft)`. |
 | `Resetting` | Call `reset()` without access to the snapshot. Subscribers stay connected. |
@@ -191,6 +191,20 @@ Import `kotlin.time.Duration.Companion.minutes` for the duration above.
 If a snapshot source throws `CancellationException` during a read, fetch or write, the bucket keeps its current value and error without emitting an update. A cancelled read stops the load before remote fallback.
 
 A forced refresh can supersede an in-flight page. Reserved writes finish before competing edits, resets or forced refreshes proceed. Avoid awaiting a queued operation on the same bucket from a source or mutation callback.
+
+### Mark a bucket stale
+
+When a change notification tells you a profile may be out of date, call `markStale()` on its remote-backed bucket. This synchronous call preserves the current value, error and page cursor. It starts no work and emits no update.
+
+```kotlin
+profiles["work"].markStale()
+// Later, when the screen needs the profile again
+profiles["work"].load()
+```
+
+The next automatic load validates remotely even without a `staleAfter` interval. If a snapshot fetch was already running when you marked the bucket, it may still publish. Automatic and remote callers arriving after the mark wait for it and share a fresh fetch.
+
+Local reads, subsequent pages, optimistic edits and failed refreshes keep the mark. A successful full refresh or reset clears only marks made before it started. Custom `RemoteLoading` implementations must provide `markStale()`.
 
 ## Pagination and indexed snapshots
 
@@ -272,7 +286,7 @@ val created: Post = create("Draft").output
 val (id, persistenceError) = editable.mutations.rename(Rename(7, "New title"))
 ```
 
-- `remote` runs the endpoint, then waits for a full refresh from the first page. If the refresh fails, the caller still receives the endpoint output. Check `bucket.error` for the load error. The previous snapshot and cursor remain usable.
+- `remote` runs the endpoint, then waits for a full refresh from the first page. If the refresh fails, the caller still receives the endpoint output. Check `bucket.error` for the load error. The previous snapshot and cursor remain usable. The bucket stays stale, so the next automatic load retries only the refresh.
 - `updateItem` edits one entry optimistically. The endpoint receives the original input. A missing entry or snapshot skips the edit and still lets the endpoint return an output. Optimistic confirmations do not trigger a refresh.
 - `MutationConfirmation.updated(saved)` publishes and returns the server value. Supply `returning = ...` to choose another output, including `Unit`. `MutationConfirmation.Acknowledged` keeps the optimistic value and returns `Unit`.
 - If saving a confirmation fails, the confirmation stays visible and `persistenceError` carries the storage error. Avoid submitting the endpoint again. Explicit reads cannot overwrite an unsaved confirmation. Paging retries the write before merging.

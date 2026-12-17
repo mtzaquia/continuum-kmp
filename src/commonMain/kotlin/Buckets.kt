@@ -66,6 +66,7 @@ fun <ID, E, M> Bucket(
 
 // Retain policy and page calls on explicitly widened bucket declarations.
 suspend fun <R : LoadingKind.LocalOnly> Bucket<*, R>.load(policy: LoadPolicy.LocalOnly) = request(policy)
+fun <R : LoadingKind.WithRemote> Bucket<*, R>.markStale() = requestValidation()
 suspend fun <R : LoadingKind.WithRemote> Bucket<*, R>.load(policy: LoadPolicy) = request(policy)
 /** Throws page failures directly. The snapshot load error and retry cursor survive a failed page. */
 suspend fun Bucket<*, out LoadingKind.Paginated>.loadNext() = requestPage()

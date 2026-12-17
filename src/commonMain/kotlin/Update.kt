@@ -56,6 +56,9 @@ interface LocalLoading {
 /** Remote-backed buckets accept all three policies, including local reads. */
 interface RemoteLoading {
     suspend fun load(policy: LoadPolicy)
+
+    /** Request validation on the next automatic load without starting work or emitting an update. */
+    fun markStale()
 }
 
 /** Advance a local or remote feed without depending on its snapshot type. */

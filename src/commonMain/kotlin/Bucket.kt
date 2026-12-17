@@ -42,8 +42,8 @@ abstract class Bucket<T, R : LoadingKind> internal constructor(
 
     init {
         Continuum.emit(trace = true) {
-            "[lifecycle] configured ${state.identity} local=1 writable=1 remote=${remote != null} " +
-                "paginated=${state.localPages || remote?.kind == LoadingKind.RemotePaginated} invalidations=${if (local.invalidations == null) 0 else 1} " +
+            "[lifecycle] configured ${state.identity} local=${if (state.store == null) "memory" else "custom"} remote=${remote != null} " +
+                "paginated=${state.localPages || remote?.kind == LoadingKind.RemotePaginated} invalidation=${local.invalidations != null} " +
                 "stale-after=${remote?.staleAfter.secondsText()}"
         }
         local.invalidations?.let { events ->
@@ -75,8 +75,8 @@ abstract class Bucket<T, R : LoadingKind> internal constructor(
 
     internal fun requestValidation() = state.markStale()
     internal suspend fun requestPage() = state.perform("next-page") { loads.next() }
-    internal suspend fun <O> submit(action: suspend MutationExecution<T>.() -> O) =
-        state.perform("mutate") { edits.run(action) }
+    internal suspend fun <O> submit(name: String, action: suspend MutationExecution<T>.() -> O) =
+        state.perform(name) { edits.run(name, action) }
 
     override suspend fun reset() = state.perform("reset") { edits.reset() }
 
@@ -186,7 +186,10 @@ internal class BucketState<T>(
     // markStale is synchronous and may race a commit. Clear only the mark that work started with.
     private val mark = atomic<StaleMark?>(null)
     val staleMark get() = mark.value
-    fun markStale() { mark.value = StaleMark() }
+    fun markStale() {
+        mark.value = StaleMark()
+        Continuum.emit(false) { "[load] marked stale $identity" }
+    }
     fun clearMark(startedWith: StaleMark?) {
         if (startedWith != null) mark.compareAndSet(startedWith, null)
     }
@@ -218,10 +221,7 @@ internal class BucketState<T>(
     }
 
     suspend inline fun log(category: String, trace: Boolean = false, event: () -> String) {
-        Continuum.emit(trace) {
-            val id = currentCoroutineContext()[OperationId]?.id
-            "[$category]" + (if (id == null) "" else "[op:$id]") + " ${event()} $identity"
-        }
+        if (DIAGNOSTICS) diagnostic(category, currentCoroutineContext()[OperationId], trace) { "${event()} $identity" }
     }
 
     suspend fun failure(action: String, error: Throwable) = log("operation") {
@@ -232,7 +232,14 @@ internal class BucketState<T>(
         try {
             block()
         } catch (error: Throwable) {
-            if (DIAGNOSTICS) failure(action, error)
+            if (DIAGNOSTICS) {
+                val label = when {
+                    error is InitialPageNotLoaded -> "next-page before initial load"
+                    error is CancellationException && (action == "load" || action == "next-page") -> "$action wait"
+                    else -> action
+                }
+                failure(label, error)
+            }
             throw error
         }
     }
@@ -274,12 +281,18 @@ internal class BucketState<T>(
     suspend fun read(): Availability<T> = io.withLock {
         log("load", trace = true) { "local read started" }
         coroutineScope { runCatching { checkNotNull(store).read() } }.getOrThrow().also {
-            log("load", trace = true) { if (it.isAvailable) "local hit" else "local miss" }
+            log("load", trace = !it.isAvailable) { if (it.isAvailable) "local hit count=${it.countForLog()}" else "local miss" }
         }
     }
 
-    suspend fun write(change: PaginatedLocalWrite<T>): Availability<T> = io.withLock {
-        log("persistence", trace = true) { "write started" }
+    suspend fun write(change: PaginatedLocalWrite<T>, rollback: Boolean = false): Availability<T> = io.withLock {
+        val kind = if (DIAGNOSTICS) when (change) {
+            is PaginatedLocalWrite.InitialPage -> "initial-page"
+            is PaginatedLocalWrite.NextPage -> "next-page"
+            is PaginatedLocalWrite.Replace -> if (rollback) "rollback" else "replace"
+            PaginatedLocalWrite.Reset -> "reset"
+        } else ""
+        log("persistence", trace = true) { "write started kind=$kind" }
         // Isolate store cancellation, but remember a successful, non-cancellable commit
         // before the scope checks caller cancellation. Rollback must undo that write.
         var committed: Availability<T>? = null
@@ -291,7 +304,7 @@ internal class BucketState<T>(
         }
         val result = checkNotNull(committed)
         if (result.isAvailable != change.payload.isAvailable) throw InconsistentStoredAvailability(name)
-        log("persistence", trace = true) { "write completed" }
+        log("persistence", trace = true) { "write completed kind=$kind" }
         result
     }
 }

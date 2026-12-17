@@ -4,7 +4,7 @@ import com.mtzaquia.continuum.*
 import kotlinx.coroutines.runBlocking
 
 class ProfileEdits(scope: RemoteMutationScope<String>) {
-    val rename = scope.updateValue({ _, name: String -> name }) {
+    val rename by scope.updateValue({ _, name: String -> name }) {
         MutationConfirmation.updated(it.trim())
     }
 }

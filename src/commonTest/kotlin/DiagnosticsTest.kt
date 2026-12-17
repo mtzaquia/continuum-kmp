@@ -89,6 +89,7 @@ class DiagnosticsTest {
                 assertContains(text, "quoted\\\"\\n\\\\title")
                 assertContains(text, "error=IllegalStateException")
                 assertContains(text, "stale-after=unlimited")
+                assertContains(text, "local=memory remote=true paginated=true invalidation=false")
                 assertContains(text, "next-page=true")
             } else assertTrue(lines.value.isEmpty())
         }
@@ -149,6 +150,90 @@ class DiagnosticsTest {
             }
             assertNull(currentCoroutineContext()[OperationId])
         }
+    }
+
+    @Test fun delegatedNamesAndMutationStepsAreTracedWithoutInputOrOutput() = scenario {
+        class Edits(scope: RemoteMutationScope<IdentifiedList<Int, String>>) {
+            val rename by scope.updateItem({ _: String -> 1 }, { _, input -> input }) {
+                MutationConfirmation.updated("private-confirmed", returning = "private-receipt")
+            }
+            val missing by scope.updateItem({ _: Unit -> 2 }) { item, _ -> item }
+            val ignore = scope.noChange<Unit>()
+        }
+        capture { lines ->
+            Continuum.debug = Trace
+            val bucket = Bucket(
+                remote = RemoteSource.snapshot { IdentifiedList(listOf("private-content")) { 1 } },
+                local = LocalSource.read({ Availability.Unavailable }) { it.payload },
+                mutations = ::Edits,
+            )
+            val rename = bucket.mutations.rename
+            assertSame(rename, bucket.mutations.rename)
+            rename("private-missing")
+            bucket.load()
+            assertEquals("private-receipt", rename("private-input"))
+            bucket.mutations.missing()
+            bucket.mutations.ignore()
+            val text = lines.value.joinToString()
+            assertFalse("private-" in text)
+            if (DIAGNOSTICS) {
+                for (event in listOf("requested rename", "completed rename", "reason=missing-snapshot",
+                    "published optimistic edit", "published confirmation", "write completed kind=replace",
+                    "reason=missing-entry", "requested mutate", "reason=no-change")) assertContains(text, event)
+            } else assertTrue(lines.value.isEmpty())
+        }
+    }
+
+    @Test fun compositionCorrelatesLoadsLookupsRetriesAndTransformFailures() = scenario {
+        capture { lines ->
+            Continuum.debug = Trace
+            val scope = CoroutineScope(coroutineContext + SupervisorJob())
+            val root = Bucket(RemoteSource.snapshot { listOf("private-id", "private-id") })
+            var calls = 0
+            val input = root.resolving(scope, { it }) {
+                check(++calls > 1) { "private-lookup" }
+                "private-result"
+            }
+            try {
+                Composition(input) { error("private-transform") }.use { view ->
+                    view.load()
+                    assertNotNull(view.error)
+                    view.load()
+                    assertEquals(2, calls)
+                    assertNotNull(view.error)
+                }
+            } finally { scope.cancel() }
+            val text = lines.value.joinToString()
+            assertFalse("private-" in text)
+            if (DIAGNOSTICS) {
+                val requests = lines.value.filter { "[composition]" in it && "requested instance=" in it }
+                assertEquals(2, requests.size)
+                val operations = requests.map { it.substringAfter("[op:").substringBefore("]") }
+                assertNotEquals(operations[0], operations[1])
+                val attempts = lines.value.filter { "resolving lookup=" in it }
+                assertEquals(2, attempts.size)
+                assertNotEquals(attempts[0].substringAfter("lookup=").substringBefore(" "),
+                    attempts[1].substringAfter("lookup=").substringBefore(" "))
+                for ((index, id) in operations.withIndex()) {
+                    assertContains(attempts[index], "[relationship][op:$id]")
+                    assertContains(attempts[index], "retry=${index == 1}")
+                    assertContains(text, "[load][op:$id] requested policy")
+                    assertContains(text, "[composition][op:$id] finished load")
+                }
+                assertContains(text, "[relationship][op:${operations[0]}] lookup failed")
+                assertContains(text, "[composition][op:${operations[1]}] transform failed")
+                assertContains(text, "error=IllegalStateException")
+                assertContains(text, "available=false errors=1")
+                assertContains(text, "count=2")
+            } else assertTrue(lines.value.isEmpty())
+        }
+    }
+
+    @Test fun countsDistinguishListsAndSingleValues() {
+        assertEquals(0, Availability.Available(emptyList<Int>()).countForLog())
+        assertEquals(3, Availability.Available(listOf(1, 2, 2)).countForLog())
+        assertEquals(1, Availability.Available("one").countForLog())
+        assertEquals(1, Availability.Available(null).countForLog())
     }
 
     @Test fun configurationIsSharedAcrossWorkers() = scenario {

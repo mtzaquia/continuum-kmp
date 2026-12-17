@@ -113,10 +113,12 @@ fun <T> Input(
 /** Observes the declared inputs immediately. Close when the derived value is no longer needed. */
 class Composition<T> private constructor(
     private val input: Input<*>,
-    private val evaluate: () -> Signal<T>,
+    private val evaluate: (String, OperationId?) -> Signal<T>,
 ) : Source<T>, AutoCloseable {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val lock = SynchronizedObject()
+    private val instance = if (DIAGNOSTICS) Continuum.newId() else ""
+    private val trace = if (DIAGNOSTICS) LoadTrace(lock) else null
     private val output = Publication<T>(Update())
     private var revision = Revision()
     private var previousIdle = emptyList<Boolean>()
@@ -135,7 +137,8 @@ class Composition<T> private constructor(
     }
 
     private fun recompute() = synchronized(lock) {
-        val next = evaluate()
+        val op = trace?.current()
+        val next = evaluate(instance, op)
         val reset = next.revision.reset != revision.reset || (!snapshots.value.idle && next.update.idle) ||
             previousIdle.indices.any { !previousIdle[it] && next.idleInputs[it] }
         previousIdle = next.idleInputs
@@ -144,9 +147,24 @@ class Composition<T> private constructor(
     }
 
     override suspend fun load() = load(CompositionLoadPolicy.Automatic)
-    suspend fun load(policy: CompositionLoadPolicy) = load(LoadSession(policy))
+    suspend fun load(policy: CompositionLoadPolicy) = operation { load(LoadSession(policy)) }
 
     internal suspend fun load(session: LoadSession) {
+        if (trace == null) return loadInputs(session)
+        val op = currentCoroutineContext()[OperationId]
+        diagnostic("composition", op) { "requested instance=$instance policy=${session.policy}" }
+        try {
+            trace.track { loadInputs(session) }
+        } finally {
+            diagnostic("composition", op) {
+                val result = signal.value
+                val status = if (currentCoroutineContext().isActive) "finished" else "cancelled"
+                "$status load instance=$instance available=${result.update.value.isAvailable} errors=${result.errors.size}"
+            }
+        }
+    }
+
+    private suspend fun loadInputs(session: LoadSession) {
         currentCoroutineContext().ensureActive()
         synchronized(lock) { progress.value = ++activeLoads > 0 }
         try {
@@ -168,7 +186,7 @@ class Composition<T> private constructor(
             val bound = input.asInput()
             var previous: Signal<A>? = null
             var cached: Signal<T>? = null
-            return Composition(bound) {
+            return Composition(bound) { instance, op ->
                 var state = bound.read()
                 if (state == previous) return@Composition checkNotNull(cached)
                 // A background publication can land between sibling reads. Confirm the
@@ -186,8 +204,14 @@ class Composition<T> private constructor(
                 val value = try {
                     state.update.value.map(transform)
                 } catch (error: Exception) {
+                    diagnostic("composition", op) {
+                        "transform ${error.status()} instance=$instance error=${error::class.simpleName}"
+                    }
                     errors += error
                     Availability.Unavailable
+                }
+                diagnostic("composition", op, trace = true) {
+                    "evaluated instance=$instance available=${value.isAvailable} errors=${errors.size}"
                 }
                 val update = Update(value, if (errors.isEmpty()) null else mapFailures(errors))
                 Signal(update, state.revision, errors, state.idleInputs).also {

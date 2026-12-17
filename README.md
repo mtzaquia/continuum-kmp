@@ -268,9 +268,9 @@ Group operations in a class. The bucket constructs it once, and each [mutation](
 data class Rename(val id: Int, val title: String)
 
 class PostEdits(scope: RemoteMutationScope<IdentifiedList<Int, Post>>) {
-    val create = scope.remote { draft: String -> api.create(draft) }
+    val create by scope.remote { draft: String -> api.create(draft) }
 
-    val rename = scope.updateItem(
+    val rename by scope.updateItem(
         Rename::id,
         edit = { post, input -> post.copy(title = input.title) },
     ) { input ->
@@ -285,6 +285,8 @@ val create: Mutation<String, Post> = editable.mutations.create
 val created: Post = create("Draft")
 val id: Int = editable.mutations.rename(Rename(7, "New title"))
 ```
+
+Declaring an operation with `by` gives diagnostics its property name, such as `rename`. Using `=` keeps the same call syntax and logs the generic name `mutate`.
 
 - `remote` runs the endpoint, then waits for a full refresh from the first page. If the refresh fails, the caller still receives the endpoint output. Check `bucket.error` for the load error. The previous snapshot and cursor remain usable. The bucket stays stale, so the next automatic load retries only the refresh.
 - `updateItem` edits one entry optimistically. The endpoint receives the original input. A missing entry or snapshot skips the edit and still lets the endpoint return an output. Optimistic confirmations do not trigger a refresh.
@@ -371,4 +373,6 @@ All builds report failed confirmation and rollback writes to standard output, ev
 
 The default artifact compiles out optional diagnostics. The Android KMP library has a single variant, so enable diagnostic code explicitly for a development build with `-PcontinuumDiagnostics=true`. Leave this property unset for distribution.
 
-In that build, `Continuum.debug` still defaults to `Off`. Select `Continuum.DebugLogLevel.Normal` to see requests, shared work, freshness, results and failures. Select `Trace` to include setup, source and persistence steps. Events go to standard output. Nested work inherits its operation ID and joined requests identify the active operation. Names are escaped. Use static names without private data. Values, keys, cursors and error messages stay out of the log.
+In a development build, `Continuum.debug` defaults to `Off`. Select `Continuum.DebugLogLevel.Normal` for requests, shared work, freshness, results and failures. Select `Trace` for setup, skipped edits, acknowledgments, confirmations, write kinds and individual relationship attempts.
+
+Follow the operation ID from a composition load through the buckets and lookups it starts. Each lookup attempt gets a separate ID, with `retry=true` on a retry. Changes observed independently of a load may have no matching caller. Use static bucket and mutation names without private data. Values, keys, cursors and error messages stay out of the log.

@@ -1,6 +1,6 @@
 # Kotlin compatibility with Continuum
 
-The current reference is [Swift main at 3f72cf6](https://github.com/mtzaquia/continuum/tree/3f72cf66c91ee5bdeefd0485ac7e30ed56978c21). The original review covered the public API, implementation, consumer guides and all 11 test suites in [3.0.0-beta.3](https://github.com/mtzaquia/continuum/tree/v3.0.0-beta.3).
+The current reference is [Swift 3.0.0-beta.6](https://github.com/mtzaquia/continuum/tree/v3.0.0-beta.6) at [96bc702](https://github.com/mtzaquia/continuum/commit/96bc70235a40c0dc27d7fea99058f8c0dfd52842). The original review covered the public API, implementation, consumer guides and all 11 test suites in [3.0.0-beta.3](https://github.com/mtzaquia/continuum/tree/v3.0.0-beta.3).
 
 ## Changes since beta.3
 
@@ -15,6 +15,8 @@ The current reference is [Swift main at 3f72cf6](https://github.com/mtzaquia/con
 - [b6e1f50](https://github.com/mtzaquia/continuum/commit/b6e1f50cfdba7b5f807b72ed2fc16a83b96b04e5) adds independent `Resetting` and makes all six Swift capabilities `Sendable`. [Partition tests](../src/commonTest/kotlin/PartitionedTest.kt) cover reset through a narrow view and concurrent refreshes in child coroutines. [Source ordering tests](../src/commonTest/kotlin/SourceOrderingTest.kt) verify that a failed reset propagates through the interface and restores the snapshot. Kotlin has no equivalent compile-time `Sendable` check for arbitrary implementations or payloads.
 - [Changes since beta.5](https://github.com/mtzaquia/continuum/compare/d923d1a...3565a5c) replace operation dispatch with named mutations. The final Swift revision refreshes after endpoint success and reserves confirmation callbacks for remote-backed buckets. [Remote mutation tests](../src/commonTest/kotlin/RemoteMutationTest.kt) cover typed outputs, bound operations, refresh errors, pagination, reset and queue ownership. [Consumer checks](../tests/api/Rejected.kt) reject endpoint calls in local builders and incorrect input or output types.
 - [3f72cf6](https://github.com/mtzaquia/continuum/commit/3f72cf66c91ee5bdeefd0485ac7e30ed56978c21) adds synchronous `RemoteLoading.markStale()`. [Stale mark tests](../src/commonTest/kotlin/StaleMarkTest.kt) cover silent per-key invalidation, overlapping fetches, cancellation, storage commits, reset, edits and retrying a failed refresh without repeating the endpoint.
+- [0df74d0](https://github.com/mtzaquia/continuum/commit/0df74d0f4b306a0c8dbca94cece97c65aeb66e3d) returns the declared output directly. [Mutation tests](../src/commonTest/kotlin/MutationTest.kt) verify that a failed confirmation write keeps the confirmed value or removal, protects it from older storage and validates on the next automatic load. [Pagination tests](../src/commonTest/kotlin/PaginationTest.kt) verify that a page can repair storage while the first page stays stale.
+- [96bc702](https://github.com/mtzaquia/continuum/commit/96bc70235a40c0dc27d7fea99058f8c0dfd52842) expands diagnostics. Kotlin uses delegated properties (`val rename by scope.updateItem(...)`) for mutation names. Ordinary assignments use `mutate`. Optional events correlate composition loads, lookups and retries. Both builds report failed confirmation and rollback writes without bucket names or error messages.
 
 ## Coverage by contract
 
@@ -31,7 +33,7 @@ The counts below refer to Swift test declarations. Kotlin groups related cases a
 | CompositionTests | 54 | [Composition](../src/commonTest/kotlin/CompositionTest.kt) and [Composition parity](../src/commonTest/kotlin/CompositionParityTest.kt) cover declared dependencies, required and optional inputs, mapped errors, retries, nested resets, shared loads and cancellation. |
 | RelationshipInputTests | 16 | [Relationship parity](../src/commonTest/kotlin/RelationshipParityTest.kt) checks deduplication, parallel lookup, ordered failures, page changes, retry ownership, root refresh and eviction. |
 | ObservationLifetimeTests | 6 | [Observation](../src/commonTest/kotlin/ObservationTest.kt) checks slow and late collectors. The [JVM lifetime probe](../tests/api/Lifetime.kt) checks the lifetime of a saved mutation, release of a replaced seed and a cancelled collector's buffer while the bucket stays alive. |
-| DiagnosticsTests | 10 | [Diagnostics](../src/commonTest/kotlin/DiagnosticsTest.kt) runs with emission compiled out and with it enabled. Checks include log levels, escaped names, redaction, operation correlation and concurrent access. |
+| DiagnosticsTests | 14 | [Diagnostics](../src/commonTest/kotlin/DiagnosticsTest.kt) runs with optional events compiled out and with them enabled. Checks include log levels, escaped names, redaction, operation correlation and concurrent access. |
 | IsolationTests | 1 | [Partitioned](../src/commonTest/kotlin/PartitionedTest.kt) and [Source ordering](../src/commonTest/kotlin/SourceOrderingTest.kt) exercise shared values and operations from background workers. Kotlin has no Swift actor isolation requirement. |
 
 ## Kotlin-specific choices

@@ -1,8 +1,20 @@
 package com.mtzaquia.continuum
 
+import kotlin.properties.ReadOnlyProperty
+import kotlin.reflect.KProperty
+
 /** A typed operation bound to one bucket and its mutation queue. */
-class Mutation<in I, out O> internal constructor(private val run: suspend (I) -> O) {
-    suspend operator fun invoke(input: I): O = run(input)
+class Mutation<in I, out O> internal constructor(
+    private val name: String = "mutate",
+    private val run: suspend (String, I) -> O,
+) {
+    suspend operator fun invoke(input: I): O = run(name, input)
+
+    /** Declare a property with `by` to use its name in optional diagnostics. */
+    operator fun provideDelegate(thisRef: Any?, property: KProperty<*>): ReadOnlyProperty<Any?, Mutation<I, O>> {
+        val bound = if (DIAGNOSTICS) Mutation(property.name.escapedName(), run) else this
+        return ReadOnlyProperty { _, _ -> bound }
+    }
 }
 
 suspend operator fun <O> Mutation<Unit, O>.invoke() = invoke(Unit)
@@ -23,6 +35,7 @@ sealed interface MutationConfirmation<out V, out O> {
 }
 
 internal interface MutationExecution<T> {
+    suspend fun noChange()
     suspend fun optimistic(edit: (T) -> Availability<T>?)
     suspend fun confirm(edit: (Availability<T>) -> Availability<T>)
     suspend fun acknowledge()
@@ -33,9 +46,9 @@ internal interface MutationExecution<T> {
 /** Build operations once. Each invocation edits the latest snapshot at the front of the queue. */
 open class MutationScope<T> internal constructor(private val owner: Bucket<T, *>) {
     internal fun <I, O> bind(action: suspend MutationExecution<T>.(I) -> O) =
-        Mutation<I, O> { input -> owner.submit { action(input) } }
+        Mutation<I, O> { name, input -> owner.submit(name) { action(input) } }
 
-    fun <I> noChange(): Mutation<I, Unit> = bind { }
+    fun <I> noChange(): Mutation<I, Unit> = bind { noChange() }
 
     /** Return [Availability.Unavailable] to clear the snapshot. */
     fun <I> update(edit: (T, I) -> Availability<T>): Mutation<I, Unit> = bind { input ->

@@ -9,11 +9,11 @@ private data class Rename(val key: Int, val title: String)
 private data class Screen(val posts: List<Post>, val header: String)
 
 private class PostEdits(scope: RemoteMutationScope<IdentifiedList<Int, Post>>) {
-    val create = scope.remote { title: String -> Post(8, title) }
-    val rename = scope.updateItem(Rename::key, { post, change -> post.copy(title = change.title) }) {
+    val create by scope.remote { title: String -> Post(8, title) }
+    val rename by scope.updateItem(Rename::key, { post, change -> post.copy(title = change.title) }) {
         MutationConfirmation.updated(Post(it.key, it.title.trim()), returning = it.key)
     }
-    val clear = scope.update<Unit> { _, _ -> Availability.Unavailable }
+    val clear by scope.update<Unit> { _, _ -> Availability.Unavailable }
 }
 
 private suspend fun <Feed> editFeed(feed: Feed)

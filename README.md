@@ -8,7 +8,7 @@ The [compatibility review](docs/parity.md) identifies the exact Swift revision, 
 
 ## Installation
 
-Use `0.0.3-SNAPSHOT` for the API on `main`, including named mutations and `markStale()`. For a fixed release, use [0.0.2 and its matching examples](https://github.com/mtzaquia/continuum-kmp/tree/v0.0.2#typed-mutations).
+Use `0.0.3-SNAPSHOT` for the latest successful build of `main`. The [direct mutation calls](docs/direct-mutations.md) shown here require a build containing that change. To try the current checkout, [build locally](#build-and-verify). For a fixed release, use [0.0.2 and its matching examples](https://github.com/mtzaquia/continuum-kmp/tree/v0.0.2#typed-mutations).
 
 The [snapshot workflow](.github/workflows/snapshots.yml) publishes each push to `main` after the tests and consumer builds pass, while the project version ends in `-SNAPSHOT`. The same snapshot coordinate can resolve to a newer build. Use `--refresh-dependencies` with Gradle or `-U` with Maven to check for updates.
 
@@ -117,7 +117,7 @@ Accept the narrowest interface your caller needs. A refresh button can take `Rem
 | `LocalLoading` | Select `LoadPolicy.Automatic` or `Local` on a local-only bucket. |
 | `RemoteLoading` | Select a load policy or call `markStale()` to request validation on the next automatic load. |
 | `Paginating` | Read `pagination`, collect `paginationStates` and call `loadNext()`. |
-| `Mutating<M>` | Call the operations in `mutations`, such as `posts.mutations.create(draft)`. |
+| `Mutating<M>` | Call named operations such as `posts.create(draft)` or save `posts.create` for later. |
 | `Resetting` | Call `reset()` without access to the snapshot. Subscribers stay connected. |
 
 Use Kotlin's `where` clause when an action needs several capabilities on the same instance.
@@ -264,7 +264,9 @@ Use `PaginatedLocalSource.read` for a custom page store. Handle `PaginatedLocalW
 
 ## Typed mutations
 
-Group operations in a class. The bucket constructs it once, and each [mutation](src/commonMain/kotlin/Mutation.kt) stays bound to that bucket. A caller can hold just `Mutating<PostEdits>` or save an individual operation.
+Group operations in a class. The bucket constructs it once, and each [mutation](src/commonMain/kotlin/Mutation.kt) stays bound to that bucket. Declare one Kotlin extension property per public operation alongside the class. The same names work on the original bucket, a mapped view, a selected partition and a caller holding only `Mutating<PostEdits>`.
+
+See [migrating to direct calls](docs/direct-mutations.md) for existing code, wrappers and names that collide with bucket members.
 
 ```kotlin
 data class Rename(val id: Int, val title: String)
@@ -281,12 +283,17 @@ class PostEdits(scope: RemoteMutationScope<IdentifiedList<Int, Post>>) {
     }
 }
 
+val Mutating<PostEdits>.create get() = mutation(PostEdits::create)
+val Mutating<PostEdits>.rename get() = mutation(PostEdits::rename)
+
 val editable = Bucket(pages, mutations = ::PostEdits)
 editable.load()
-val create: Mutation<String, Post> = editable.mutations.create
-val created: Post = create("Draft")
-val id: Int = editable.mutations.rename(Rename(7, "New title"))
+val created: Post = editable.create("Draft")
+val id: Int = editable.rename(Rename(7, "New title"))
+val create: Mutation<String, Post> = editable.create
 ```
+
+Import the extension properties when calling them from another package. To select a call explicitly, use `val create = editable.mutation(PostEdits::create)`. A saved call retains the bucket and uses its current queue across resets.
 
 Declaring an operation with `by` gives diagnostics its property name, such as `rename`. Using `=` keeps the same call syntax and logs the generic name `mutate`.
 
@@ -295,13 +302,13 @@ Declaring an operation with `by` gives diagnostics its property name, such as `r
 - `MutationConfirmation.updated(saved)` publishes and returns the server value. Supply `returning = ...` to choose another output, including `Unit`. `MutationConfirmation.Acknowledged` keeps the optimistic value and returns `Unit`.
 - If saving a confirmation fails, the call still returns its output. The bucket logs the write failure, keeps the confirmed value and load error, and marks itself stale. The next automatic load retries the refresh without repeating the endpoint. Explicit reads cannot overwrite an unsaved confirmation. Paging retries the write before merging.
 
-For local or remote buckets, `MutationScope` provides local edits. A single operation can be the entire builder result.
+For local or remote buckets, `MutationScope` provides local edits. A builder returning a single operation exposes it as `mutate`.
 
 ```kotlin
 val counter = Bucket(LocalSource.memory(0)) {
     updateValue { count, delta: Int -> count + delta }
 }
-counter.mutations(2)
+counter.mutate(2)
 check(counter.value.get() == 2)
 ```
 
@@ -311,7 +318,7 @@ Operations on one bucket run in order, including the refresh after a successful 
 
 ## Map a bucket to a domain model
 
-The [shared module](tests/consumer/network/src/main/kotlin/Network.kt) owns `Repository.profile`, its loading and rename endpoints, and the `ProfileDTO` type. The [app](tests/consumer/app/src/main/kotlin/Screen.kt) keeps one [mapped view](src/commonMain/kotlin/Mapped.kt) and one adapted operation for the lifetime of the editor.
+The [shared module](tests/consumer/network/src/main/kotlin/Network.kt) owns `Repository.profile`, its loading and rename endpoints, and the `ProfileDTO` type. It also declares `val Mutating<ProfileEdits>.rename get() = mutation(ProfileEdits::rename)`. The [app](tests/consumer/app/src/main/kotlin/Screen.kt) imports `sample.rename` and keeps one [mapped view](src/commonMain/kotlin/Mapped.kt) and one adapted operation for the lifetime of the editor.
 
 ```kotlin
 data class Profile(val name: String)
@@ -322,7 +329,7 @@ private fun ProfileDTO.toProfile() = Profile(name)
 class ProfileEditor(repository: Repository) {
     private val mapped = Mapped(repository.profile, ProfileDTO::toProfile)
     val profile: Source<Profile> get() = mapped
-    val rename: Mutation<Rename, Profile> = mapped.mutations.rename
+    val rename: Mutation<Rename, Profile> = mapped.rename
         .mapInput(Rename::name)
         .mapOutput(ProfileDTO::toProfile)
 }
@@ -337,7 +344,7 @@ val saved = editor.rename(Rename("Sam"))
 check(editor.profile.value.get() == saved)
 ```
 
-The example endpoint confirms the new name. An edit through `repository.profile.mutations.rename` also reaches the editor. Resetting the bucket clears the view and leaves the saved operation usable. The repository owns `close()`.
+The example endpoint confirms the new name. An edit through `repository.profile.rename` also reaches the editor. Resetting the bucket clears the view and leaves the saved operation usable. The repository owns `close()`.
 
 - The first reader converts an available snapshot synchronously. Reads and collectors share the result. An available `null` reaches the transform. An unavailable snapshot skips it. Keep the transform pure, thread-safe and nonthrowing. Use a composition for additional inputs or a conversion that can fail.
 - A failed refresh keeps the cached result and updates the error. A replacement invalidates the cache even when equal. If storage returns an equal but distinct instance after an optimistic edit, the next read uses the stored instance. Existing collectors receive no duplicate update.

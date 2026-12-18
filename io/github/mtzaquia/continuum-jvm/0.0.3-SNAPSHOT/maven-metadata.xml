@@ -3,32 +3,32 @@
   <groupId>io.github.mtzaquia</groupId>
   <artifactId>continuum-jvm</artifactId>
   <versioning>
-    <lastUpdated>20261218100654</lastUpdated>
+    <lastUpdated>20261218101253</lastUpdated>
     <snapshot>
-      <timestamp>20261218.100654</timestamp>
-      <buildNumber>2</buildNumber>
+      <timestamp>20261218.101253</timestamp>
+      <buildNumber>3</buildNumber>
     </snapshot>
     <snapshotVersions>
       <snapshotVersion>
-        <classifier>sources</classifier>
         <extension>jar</extension>
-        <value>0.0.3-20261218.100654-2</value>
-        <updated>20261218100654</updated>
-      </snapshotVersion>
-      <snapshotVersion>
-        <extension>module</extension>
-        <value>0.0.3-20261218.100654-2</value>
-        <updated>20261218100654</updated>
-      </snapshotVersion>
-      <snapshotVersion>
-        <extension>jar</extension>
-        <value>0.0.3-20261218.100654-2</value>
-        <updated>20261218100654</updated>
+        <value>0.0.3-20261218.101253-3</value>
+        <updated>20261218101253</updated>
       </snapshotVersion>
       <snapshotVersion>
         <extension>pom</extension>
-        <value>0.0.3-20261218.100654-2</value>
-        <updated>20261218100654</updated>
+        <value>0.0.3-20261218.101253-3</value>
+        <updated>20261218101253</updated>
+      </snapshotVersion>
+      <snapshotVersion>
+        <extension>module</extension>
+        <value>0.0.3-20261218.101253-3</value>
+        <updated>20261218101253</updated>
+      </snapshotVersion>
+      <snapshotVersion>
+        <classifier>sources</classifier>
+        <extension>jar</extension>
+        <value>0.0.3-20261218.101253-3</value>
+        <updated>20261218101253</updated>
       </snapshotVersion>
     </snapshotVersions>
   </versioning>

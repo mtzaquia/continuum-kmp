@@ -1,0 +1,130 @@
+{
+  "formatVersion": "1.1",
+  "component": {
+    "url": "../../continuum/0.0.3-SNAPSHOT/continuum-0.0.3-SNAPSHOT.module",
+    "group": "io.github.mtzaquia",
+    "module": "continuum",
+    "version": "0.0.3-SNAPSHOT",
+    "attributes": {
+      "org.gradle.status": "integration"
+    }
+  },
+  "createdBy": {
+    "gradle": {
+      "version": "9.8.1"
+    }
+  },
+  "variants": [
+    {
+      "name": "iosSimulatorArm64ApiElements-published",
+      "attributes": {
+        "org.gradle.category": "library",
+        "org.gradle.jvm.environment": "non-jvm",
+        "org.gradle.usage": "kotlin-api",
+        "org.jetbrains.kotlin.native.target": "ios_simulator_arm64",
+        "org.jetbrains.kotlin.platform.type": "native"
+      },
+      "dependencies": [
+        {
+          "group": "org.jetbrains.kotlinx",
+          "module": "kotlinx-coroutines-core",
+          "version": {
+            "requires": "1.11.0"
+          }
+        },
+        {
+          "group": "org.jetbrains.kotlin",
+          "module": "kotlin-stdlib",
+          "version": {
+            "requires": "2.5.0"
+          }
+        },
+        {
+          "group": "org.jetbrains.kotlinx",
+          "module": "atomicfu",
+          "version": {
+            "requires": "0.33.0"
+          }
+        }
+      ],
+      "files": [
+        {
+          "name": "continuum-iosSimulatorArm64Main-0.0.3-SNAPSHOT.klib",
+          "url": "continuum-iossimulatorarm64-0.0.3-SNAPSHOT.klib",
+          "size": 263627,
+          "sha512": "d6ce44f3f7cfa19cf5074fed2aac667a0c94fbbd5403053bac0df6e81aed0e5de4aa34617da10f1c48ad36c34710e635737dbe65be05bce8219f2e384dc94eef",
+          "sha256": "843b52ed5ddba29d14e40d4d70a60eca08bec5208ecbfff12020f3e95a36e540",
+          "sha1": "78ca259bbfa18657942af440411a0c565daa8f39",
+          "md5": "4b799c358309fcafef5a39ff61734263"
+        }
+      ]
+    },
+    {
+      "name": "iosSimulatorArm64SourcesElements-published",
+      "attributes": {
+        "org.gradle.category": "documentation",
+        "org.gradle.dependency.bundling": "external",
+        "org.gradle.docstype": "sources",
+        "org.gradle.jvm.environment": "non-jvm",
+        "org.gradle.usage": "kotlin-runtime",
+        "org.jetbrains.kotlin.native.target": "ios_simulator_arm64",
+        "org.jetbrains.kotlin.platform.type": "native"
+      },
+      "files": [
+        {
+          "name": "continuum-iossimulatorarm64-0.0.3-SNAPSHOT-sources.jar",
+          "url": "continuum-iossimulatorarm64-0.0.3-SNAPSHOT-sources.jar",
+          "size": 29088,
+          "sha512": "09d9f732c32cb007018508ae5bb2940095442b7891f645310378afa511e9b0499f1ef7cf7fc351cc1e0696a3197d7d4a08711cd1f671ae41e3f49ea4cb17b54c",
+          "sha256": "11ba53c1f2246130a6f5871740a07413846f1985f7619b281025eb2099b6ec71",
+          "sha1": "46f39215cbfae491a4e73889b7608e4b834da8dc",
+          "md5": "b78c38226ba2d45fee1321b3cfceed05"
+        }
+      ]
+    },
+    {
+      "name": "iosSimulatorArm64MetadataElements-published",
+      "attributes": {
+        "org.gradle.category": "library",
+        "org.gradle.jvm.environment": "non-jvm",
+        "org.gradle.usage": "kotlin-metadata",
+        "org.jetbrains.kotlin.native.target": "ios_simulator_arm64",
+        "org.jetbrains.kotlin.platform.type": "native"
+      },
+      "dependencies": [
+        {
+          "group": "org.jetbrains.kotlinx",
+          "module": "kotlinx-coroutines-core",
+          "version": {
+            "requires": "1.11.0"
+          }
+        },
+        {
+          "group": "org.jetbrains.kotlin",
+          "module": "kotlin-stdlib",
+          "version": {
+            "requires": "2.5.0"
+          }
+        },
+        {
+          "group": "org.jetbrains.kotlinx",
+          "module": "atomicfu",
+          "version": {
+            "requires": "0.33.0"
+          }
+        }
+      ],
+      "files": [
+        {
+          "name": "continuum-iossimulatorarm64-0.0.3-SNAPSHOT-metadata.jar",
+          "url": "continuum-iossimulatorarm64-0.0.3-SNAPSHOT-metadata.jar",
+          "size": 2421,
+          "sha512": "61c30c601a60023c3cdf18e78de0649e009f9a5ae436da3fba732527425c98ed11229f7a118f35054453931da8601ad7e1f235bf7450d74041d03ebfcfc020d2",
+          "sha256": "3e1daf21af61fca40089249ade7a148937669d7b4bcfe60892076dd3585faa81",
+          "sha1": "e397af9396c90ccccb26a5f282b9ad0cfdf5e426",
+          "md5": "45eadb0c4bb7f97abac23fe129f70fc3"
+        }
+      ]
+    }
+  ]
+}

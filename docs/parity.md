@@ -1,6 +1,6 @@
 # Kotlin compatibility with Continuum
 
-The current reference is [Swift `main` at 8ccb1cc](https://github.com/mtzaquia/continuum/commit/8ccb1cc3123d01c957ede26da25a733b28b53189), one commit after [3.0.0-beta.6](https://github.com/mtzaquia/continuum/tree/v3.0.0-beta.6). The original review covered the public API, implementation, consumer guides and all 11 test suites in [3.0.0-beta.3](https://github.com/mtzaquia/continuum/tree/v3.0.0-beta.3).
+The current reference is [Swift `main` at 23ca801](https://github.com/mtzaquia/continuum/commit/23ca801ca8cc878abcc16a2d998960d7dee51fc3), two commits after [3.0.0-beta.6](https://github.com/mtzaquia/continuum/tree/v3.0.0-beta.6). The original review covered the public API, implementation, consumer guides and all 11 test suites in [3.0.0-beta.3](https://github.com/mtzaquia/continuum/tree/v3.0.0-beta.3).
 
 ## Changes since beta.3
 
@@ -18,8 +18,11 @@ The current reference is [Swift `main` at 8ccb1cc](https://github.com/mtzaquia/c
 - [0df74d0](https://github.com/mtzaquia/continuum/commit/0df74d0f4b306a0c8dbca94cece97c65aeb66e3d) returns the declared output directly. [Mutation tests](../src/commonTest/kotlin/MutationTest.kt) verify that a failed confirmation write keeps the confirmed value or removal, protects it from older storage and validates on the next automatic load. [Pagination tests](../src/commonTest/kotlin/PaginationTest.kt) verify that a page can repair storage while the first page stays stale.
 - [96bc702](https://github.com/mtzaquia/continuum/commit/96bc70235a40c0dc27d7fea99058f8c0dfd52842) expands diagnostics. Kotlin uses delegated properties (`val rename by scope.updateItem(...)`) for mutation names. Ordinary assignments use `mutate`. Optional events correlate composition loads, lookups and retries. Both builds report failed confirmation and rollback writes without bucket names or error messages.
 - [8ccb1cc](https://github.com/mtzaquia/continuum/commit/8ccb1cc3123d01c957ede26da25a733b28b53189) adds [mapped buckets and partitions](../README.md#map-a-bucket-to-a-domain-model), plus `mapInput` and `mapOutput` on bound mutations. Kotlin runs the conversion on the first reader's thread. Each published value shares a lazy result across readers of the same view. Queued updates can retain earlier conversions until slow collectors advance.
+- [23ca801](https://github.com/mtzaquia/continuum/commit/23ca801ca8cc878abcc16a2d998960d7dee51fc3) runs shared scenarios in both forms and fixes cached optimistic reads. [Observation tests](../src/commonTest/kotlin/ObservationTest.kt) suspend persistence and read the optimistic instance. When storage returns an equal replacement, current reads and new collectors see the stored instance. [Mapped tests](../src/commonTest/kotlin/MappedTest.kt) verify that existing collectors receive no second notification even if the transform allocates a wrapper with reference equality.
 
 ## Coverage by contract
+
+[BucketScenario](../src/commonTest/kotlin/BucketForm.kt) runs 142 Kotlin tests twice, once on a direct bucket and once on an identity mapping. These include partition, composition and relationship tests. Each pass creates its own fixtures. Gradle reports each pair as one test. Another 37 tests cover mapping itself, diagnostics and scenarios with external inputs. The [JVM consumer](../tests/consumer/network/src/main/kotlin/Network.kt) and [lifetime probe](../tests/api/Lifetime.kt) also exercise both forms.
 
 The counts below refer to Swift test declarations. Kotlin groups related cases and iterates over alternatives within tests. They are separate suites, so comparing test counts alone cannot establish equivalence.
 

@@ -331,7 +331,7 @@ val createCard = cards.mutations.create
 val created: Card = createCard(Draft("New post"))
 ```
 
-The first reader converts the available snapshot synchronously. Reads and collectors share the result. A new value invalidates it even when equal. A failed refresh keeps it and updates the error. An available `null` reaches the transform, while an unavailable snapshot skips it. After a successful page append the transform receives the whole merged collection. Keep the transform pure, thread-safe and nonthrowing. Use a composition for additional inputs or a conversion that can fail.
+The first reader converts the available snapshot synchronously. Reads and collectors share the result. A new value invalidates it even when equal. If storage returns an equal but distinct instance after an optimistic edit, the next read uses the stored instance. Existing collectors receive no duplicate update. A failed refresh keeps it and updates the error. An available `null` reaches the transform, while an unavailable snapshot skips it. After a successful page append the transform receives the whole merged collection. Keep the transform pure, thread-safe and nonthrowing. Use a composition for additional inputs or a conversion that can fail.
 
 The mapped view exposes the original mutations. `mapInput` converts arguments before queuing and `mapOutput` converts only successful endpoint results, independently of the snapshot. Both adapters also work directly on a bucket's mutations.
 

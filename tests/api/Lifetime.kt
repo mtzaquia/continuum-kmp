@@ -49,13 +49,20 @@ fun main() {
     println("Mapped result released on reset without another read")
     expectReleased(exerciseBinding())
     println("Saved mutation retains its bucket until released")
-    val (bucket, seed) = seeded()
+    for (identity in listOf(false, true)) checkLifetime(identity)
+}
+
+private fun checkLifetime(mapped: Boolean) {
+    val (base, seed) = seeded()
+    val bucket = if (mapped) Mapped(base) { it } else base
+    check(bucket.value.get() === seed.get())
     runBlocking { bucket.reset() }
     expectReleased(seed)
     check(!bucket.isLoaded)
     Reference.reachabilityFence(bucket)
     println("Original seed released")
-    val stream = Bucket(LocalSource.memory(Payload(1))) { updateValue { _, op: Payload -> op } }
+    val owner = Bucket(LocalSource.memory(Payload(1))) { updateValue { _, op: Payload -> op } }
+    val stream = if (mapped) Mapped(owner) { it } else owner
     val collector = CoroutineScope(Dispatchers.Unconfined).launch { stream.updates.collect { awaitCancellation() } }
     val buffered = submit(stream)
     System.gc()

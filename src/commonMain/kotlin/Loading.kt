@@ -320,9 +320,7 @@ internal class Loading<T>(private val state: BucketState<T>) {
         // A confirmed edit must reach disk before a store can merge a page into it.
         if (base.unsaved) {
             val stored = state.write(PaginatedLocalWrite.Replace(base.update.value))
-            state.gate.withLock {
-                state.publish(base.copy(update = base.update.copy(value = stored), unsaved = false))
-            }
+            state.gate.withLock { state.adoptStored(stored) }
         }
         return state.write(PaginatedLocalWrite.NextPage(incoming)).get()
     }

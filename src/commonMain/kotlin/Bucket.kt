@@ -251,6 +251,11 @@ internal class BucketState<T>(
         publication.publish(next.update, reset, refresh, keepValue = keepValue)
     }
 
+    fun adoptStored(value: Availability<T>) {
+        published = published.copy(update = published.update.copy(value = value), unsaved = false)
+        publication.adoptStored(published.update)
+    }
+
     fun clear() = publish(Published(Update(), unsaved = published.unsaved), reset = true)
 
     fun beginCommit() {

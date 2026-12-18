@@ -95,7 +95,16 @@ internal data class Signal<out T>(
 
 // StateFlow normally discards an equal replacement entirely. Keep the committed
 // instance for reads and new collectors, and conflate only at the observer boundary.
-private class Frame<T>(val signal: Signal<T>, val cache: ValueCache = ValueCache())
+private class Frame<T>(
+    val signal: Signal<T>,
+    val sequence: Long = 0,
+    val cache: ValueCache = ValueCache(),
+)
+
+// An edit and its stored result share a sequence. Compare the original values
+// before conversion, since a mapper can create objects with reference equality.
+private fun <T> Flow<Frame<T>>.notifications() =
+    distinctUntilChangedBy { it.sequence to it.signal.update.value }
 
 internal class SnapshotView<T>(
     val snapshots: StateFlow<Update<T>>,
@@ -111,7 +120,7 @@ private class Projection<T, V>(
     override val value get() = select(frames.value)
     override val replayCache get() = listOf(value)
     override suspend fun collect(collector: FlowCollector<V>): Nothing {
-        frames.map { select(it) }.distinctUntilChanged().collect(collector)
+        frames.notifications().map { select(it) }.distinctUntilChanged().collect(collector)
         error("StateFlow completed")
     }
 }
@@ -131,8 +140,18 @@ internal class Publication<T>(initial: Update<T>) {
         val old = frames.value
         val prior = old.signal.revision
         val revision = Revision(if (reset) prior.reset + 1 else prior.reset, if (refresh) prior.refresh + 1 else prior.refresh)
-        val frame = Frame(Signal(update, revision, errors), if (keepValue) old.cache else ValueCache())
-        if (!keepValue) old.cache.retire()
+        commit(Frame(Signal(update, revision, errors), old.sequence + 1, if (keepValue) old.cache else ValueCache()))
+    }
+
+    fun adoptStored(update: Update<T>) {
+        val old = frames.value
+        if (old.signal.update.value === update.value) return
+        commit(Frame(old.signal.copy(update = update), old.sequence))
+    }
+
+    private fun commit(frame: Frame<T>) {
+        val old = frames.value
+        if (frame.cache !== old.cache) old.cache.retire()
         frames.value = frame
         check(events.tryEmit(frame))
     }
@@ -151,7 +170,7 @@ internal class Publication<T>(initial: Update<T>) {
         signal = Projection(frames, select),
         updates = flow {
             var previous: Signal<V>? = null
-            events.collect { frame ->
+            events.notifications().collect { frame ->
                 val next = select(frame)
                 val prior = previous
                 val cleared = prior != null && !prior.update.idle &&

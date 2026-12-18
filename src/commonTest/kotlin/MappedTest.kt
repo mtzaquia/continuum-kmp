@@ -61,6 +61,41 @@ class MappedTest {
         assertEquals(2, observed.size)
     }
 
+    @Test fun equalStoredRecordRefreshesReadsWithoutPublishingANewWrapper() = scenario {
+        data class Record(val id: Int)
+        class Wrapper(val record: Record)
+        val optimistic = Record(2)
+        val stored = Record(2)
+        val writing = CompletableDeferred<Unit>()
+        val finish = CompletableDeferred<Unit>()
+        val base = Bucket(LocalSource.read({ Available(Record(1)) }) {
+            writing.complete(Unit)
+            finish.await()
+            Available(stored)
+        }) { updateValue { _, record: Record -> record } }
+        val mapped = Mapped(base, ::Wrapper)
+        mapped.load()
+        val edit = launch { mapped.mutations(optimistic) }
+        writing.await()
+        val proposed = mapped.value.get()
+        assertSame(optimistic, proposed.record)
+        val observers = listOf(mapped.snapshots, mapped.updates).map { stream ->
+            val seen = mutableListOf<Wrapper>()
+            val job = launch(Dispatchers.Unconfined) { stream.collect { seen += it.value.get() } }
+            job to seen
+        }
+        finish.complete(Unit)
+        edit.join()
+        val saved = mapped.value.get()
+        assertSame(stored, saved.record)
+        assertSame(saved, mapped.updates.first().value.get())
+        assertSame(saved, mapped.snapshots.first().value.get())
+        for ((job, seen) in observers) {
+            job.cancelAndJoin()
+            assertEquals(listOf(proposed), seen)
+        }
+    }
+
     @Test fun slowCollectorsUseTheSameResultsWithoutReplacingTheCurrentCache() = scenario {
         val base = Bucket(LocalSource.memory(1)) { updateValue { _, n: Int -> n } }
         val mapped = Mapped(base, ::Model)

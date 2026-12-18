@@ -28,8 +28,8 @@ fun capabilityMatrix() = buildString {
                     accepts("Paginating", kind.endsWith("Paginated"))
                     accepts("Mutating", op == "String")
                     accepts("Resetting", true)
-                    appendLine("    $receiver.mutations(\"edit\")" + if (op == "String") "" else " // reject")
-                    appendLine("    $receiver.mutations(0) // reject")
+                    appendLine("    $receiver.mutate(\"edit\")" + if (op == "String") "" else " // reject")
+                    appendLine("    $receiver.mutate(0) // reject")
                 }
                 appendLine("    val view = Mapped(direct) { it }")
                 appendLine("    val views = Mapped(byKey) { it }")

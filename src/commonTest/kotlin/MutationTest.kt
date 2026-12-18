@@ -11,7 +11,7 @@ class MutationTest {
         val bucket = Bucket(LocalSource.memory<String?>("before")) {
             updateValue { _, value: String? -> value }
         }.tested(::Mapped)
-        bucket.mutations(null)
+        bucket.mutate(null)
         assertTrue(bucket.isLoaded)
         assertNull(bucket.value.getOrNull())
         assertNull(bucket.value.getOrElse { error("Already loaded") })
@@ -27,9 +27,9 @@ class MutationTest {
                 MutationConfirmation.updated(null)
             }
         }.tested(::Mapped)
-        bucket.mutations("submitted")
+        bucket.mutate("submitted")
         assertEquals(Available(null), bucket.value)
-        assertFailsWith<IllegalStateException> { bucket.mutations("fail") }
+        assertFailsWith<IllegalStateException> { bucket.mutate("fail") }
         assertEquals(Available(null), bucket.value)
         assertNull(bucket.error)
     }
@@ -46,7 +46,7 @@ class MutationTest {
         bucket.load(LoadPolicy.Remote)
         val error = assertNotNull(bucket.error)
         disk = Available(2)
-        assertEquals("rejected", assertFails { bucket.mutations(3) }.message)
+        assertEquals("rejected", assertFails { bucket.mutate(3) }.message)
         assertEquals(1, bucket.value.get())
         assertSame(error, bucket.error)
         assertEquals(2, disk.get())
@@ -65,7 +65,7 @@ class MutationTest {
             } },
         ).tested(::Mapped)
         bucket.load()
-        assertFails { bucket.mutations(2) }
+        assertFails { bucket.mutate(2) }
         assertFalse(sent)
         assertEquals(1, writes)
         assertEquals(1, bucket.value.get())
@@ -82,7 +82,7 @@ class MutationTest {
             mutations = { updateValue({ old, _: Int -> old }) { MutationConfirmation.updated(it) } },
         ).tested(::Mapped)
         bucket.load()
-        val result = bucket.mutations(5)
+        val result = bucket.mutate(5)
         assertEquals(5, result)
         assertNull(bucket.error)
         bucket.load(LoadPolicy.Local)
@@ -102,7 +102,7 @@ class MutationTest {
             mutations = { updateValue({ old, _: Int -> old }) { MutationConfirmation.updated(it) } },
         ).tested(::Mapped)
         bucket.load()
-        val edit = async { bucket.mutations(5) }
+        val edit = async { bucket.mutate(5) }
         started.await()
         edit.cancel()
         assertFailsWith<CancellationException> { edit.await() }
@@ -133,7 +133,7 @@ class MutationTest {
                 }
             }.tested(::Mapped)
             bucket.load()
-            val receipt: String = bucket.mutations()
+            val receipt: String = bucket.mutate()
             assertEquals("receipt", receipt)
             assertEquals(confirmation, bucket.value)
             assertNull(bucket.error)
@@ -171,7 +171,7 @@ class MutationTest {
         original.clock = time
         bucket.load()
         time += 9.seconds
-        bucket.mutations(4)
+        bucket.mutate(4)
         bucket.load()
         assertEquals(1, loads)
         bucket.loadNext()
@@ -193,10 +193,10 @@ class MutationTest {
                 MutationConfirmation.updated(Item(3, "server"))
             } },
         ).tested(::Mapped)
-        bucket.mutations(1)
+        bucket.mutate(1)
         assertEquals(listOf(2, 3), bucket.value.get().ids)
         assertEquals("server", bucket[3].get().label)
-        assertEquals(Item(3, "server"), bucket.mutations(42))
+        assertEquals(Item(3, "server"), bucket.mutate(42))
         assertEquals(2, calls)
         assertEquals(2, bucket.value.get().size)
     }
@@ -218,10 +218,10 @@ class MutationTest {
             } },
         ).tested(::Mapped)
         bucket.load()
-        val first = launch { bucket.mutations(4) }
+        val first = launch { bucket.mutate(4) }
         started.await()
         assertEquals(5, bucket.value.get())
-        val second = async(start = CoroutineStart.UNDISPATCHED) { bucket.mutations(1) }
+        val second = async(start = CoroutineStart.UNDISPATCHED) { bucket.mutate(1) }
         first.cancelAndJoin()
         assertEquals(Unit, second.await())
         assertEquals(20, bucket.value.get())
@@ -234,7 +234,7 @@ class MutationTest {
                 MutationConfirmation.updated(3, returning = "receipt")
             }
         }.tested(::Mapped)
-        assertEquals("receipt", bucket.mutations())
+        assertEquals("receipt", bucket.mutate())
         assertFalse(bucket.isLoaded)
     }
 }

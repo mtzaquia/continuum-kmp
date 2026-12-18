@@ -2,8 +2,31 @@ package consumer
 
 import com.mtzaquia.continuum.*
 
+private class Edits(scope: MutationScope<Int>) {
+    val add = scope.updateValue { value, n: Int -> value + n }
+    val label = "not a mutation"
+}
+
+private val Mutating<Edits>.add get() = mutation(Edits::add)
+
 private suspend fun invalid() {
     val local = Bucket<Int>()
+    val named = Bucket(LocalSource.memory(0), mutations = ::Edits)
+    val mapped = Mapped(named) { it.toString() }
+    val readOnly: Source<Int> = named
+    val namedEditor: Mutating<Edits> = mapped
+    local.add(2) // reject
+    Mapped(local) { it }.add(2) // reject
+    readOnly.add(2) // reject
+    readOnly.mutation(Edits::add) // reject
+    named.mutations // reject
+    mapped.mutations // reject
+    namedEditor.mutations // reject
+    named.mutation(Edits::label) // reject
+    namedEditor.reset() // reject
+    named.add("wrong") // reject
+    mapped.add("wrong") // reject
+    val invalidCall: Mutation<Int, String> = namedEditor.add // reject
     val snapshot = Bucket(remote = RemoteSource.snapshot { 1 })
     val customPages = RemoteSource.initial(first = { Page(1, "key") }, next = { Page(2, null) })
     val pages = RemoteSource.initial(first = { Page(listOf(1), 1) }, next = { Page(listOf(it), null) })
@@ -15,7 +38,7 @@ private suspend fun invalid() {
     Bucket(local = query, remote = pages) // reject
     Bucket(local = query, remote = RemoteSource.snapshot { listOf(1) }) // reject
     Bucket(local = query).load(LoadPolicy.Remote) // reject
-    Bucket(local = query).mutations(1) // reject
+    Bucket(local = query).mutate(1) // reject
     val mutable = Bucket(LocalSource.memory(3)) { updateValue { old, add: Int -> old + add } }
     val text = LocalSource.memory("text")
     val indexed = Bucket(LocalSource.memory(IdentifiedList(listOf(1)) { it }))
@@ -23,7 +46,7 @@ private suspend fun invalid() {
     val narrowed: Source<Int> = local
     Mapped(narrowed) { it } // reject
     Mapped(local) { it }.close() // reject
-    Mapped(mutable) { it.toString() }.mutations("edit") // reject
+    Mapped(mutable) { it.toString() }.mutate("edit") // reject
     val localLoader: LocalLoading = local
     localLoader.markStale() // reject
     local.markStale() // reject
@@ -36,7 +59,7 @@ private suspend fun invalid() {
     pager.load() // reject
     pager.value // reject
     val editor: Mutating<Mutation<Int, Unit>> = mutable
-    editor.mutations("wrong") // reject
+    editor.mutate("wrong") // reject
     editor.reset() // reject
     val noEditor: Mutating<Mutation<Int, Unit>> = local // reject
     val wrongLoader: RemoteLoading = Bucket(query) // reject
@@ -56,7 +79,7 @@ private suspend fun invalid() {
     val source: Source<Int> = local
     source.reset() // reject
     val view: PaginatedSource<List<Int>> = paged
-    view.mutations(1) // reject
+    view.mutate(1) // reject
     view.reset() // reject
     source.loadNext() // reject
     val invalidSource: PaginatedSource<Int> = snapshot // reject
@@ -69,16 +92,16 @@ private suspend fun invalid() {
     local.loadNext() // reject
     local.pagination // reject
     local.paginationStates // reject
-    local.mutations(1) // reject
+    local.mutate(1) // reject
     snapshot.loadNext() // reject
     snapshot.pagination // reject
-    snapshot.mutations(1) // reject
-    paged.mutations(1) // reject
+    snapshot.mutate(1) // reject
+    paged.mutate(1) // reject
     paged[1] // reject
     indexed["wrong key"] // reject
-    indexed.mutations(1) // reject
+    indexed.mutate(1) // reject
     mutable.load(LoadPolicy.Remote) // reject
-    mutable.mutations("wrong operation") // reject
+    mutable.mutate("wrong operation") // reject
     local.value = Availability.Available(1) // reject
     local.snapshots.value = Update() // reject
     local.snapshots.emit(Update()) // reject
@@ -106,13 +129,13 @@ private suspend fun invalid() {
     Bucket(LocalSource.memory(IdentifiedList(listOf(1)) { it })) { updateItem({ i: Int -> i }, { i, _ -> i }) { MutationConfirmation.Acknowledged } } // reject
     Bucket(RemoteSource.snapshot { 1 }) { updateValue<Int, Int>({ _, v -> v }) { MutationConfirmation.Acknowledged } } // reject
     Bucket(RemoteSource.snapshot { 1 }) { updateValue<Int, Int>({ _, v -> v }) { MutationConfirmation.updated("wrong", returning = 1) } } // reject
-    val wrongResult: Int = mutable.mutations(1) // reject
-    mutable.mutations() // reject
-    mutable.mutations.mapInput { _: String -> "wrong" } // reject
-    mutable.mutations.mapOutput { _: Int -> true } // reject
+    val wrongResult: Int = mutable.mutate(1) // reject
+    mutable.mutate() // reject
+    mutable.mutate.mapInput { _: String -> "wrong" } // reject
+    mutable.mutate.mapOutput { _: Int -> true } // reject
     RemoteSource.initial<Int, String>(first = { Page(1, 2) }, next = { Page(1, null) }) // reject
     mutable.reset("key") // reject
     local.loadForComposition(CompositionLoadPolicy.Local) // reject
-    Composition(Input(snapshot)) { it }.mutations(0) // reject
+    Composition(Input(snapshot)) { it }.mutate(0) // reject
     Partitioned { _: String -> local }[1] // reject
 }

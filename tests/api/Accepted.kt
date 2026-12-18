@@ -16,18 +16,24 @@ private class PostEdits(scope: RemoteMutationScope<IdentifiedList<Int, Post>>) {
     val clear by scope.update<Unit> { _, _ -> Availability.Unavailable }
 }
 
+private val Mutating<PostEdits>.create get() = mutation(PostEdits::create)
+private val Mutating<PostEdits>.rename get() = mutation(PostEdits::rename)
+private val Mutating<PostEdits>.clear get() = mutation(PostEdits::clear)
+
+private class Editor(bucket: Mutating<PostEdits>) : Mutating<PostEdits> by bucket
+
 private suspend fun <Feed> editFeed(feed: Feed)
     where Feed : Source<IdentifiedList<Int, Post>>, Feed : Paginating,
           Feed : RemoteLoading, Feed : Mutating<PostEdits> {
     feed.load(LoadPolicy.Remote)
     val post: Availability<Post> = feed[7]
     if (feed.pagination.hasNextPage) feed.loadNext()
-    val create: Mutation<String, Post> = feed.mutations.create
+    val create: Mutation<String, Post> = feed.create
     val created: Post = create("hello")
     val submit: Mutation<Rename, Int> = create.mapInput(Rename::title).mapOutput(Post::id)
     val id: Int = submit(Rename(7, "hello"))
-    val result: Int = feed.mutations.rename(Rename(7, "edited"))
-    feed.mutations.clear()
+    val result: Int = feed.rename(Rename(7, "edited"))
+    feed.clear()
 }
 
 private suspend fun mappedFeeds() {
@@ -41,19 +47,19 @@ private suspend fun mappedFeeds() {
     val mapped = Mapped(feeds) { IdentifiedList(it, Post::id) }
     val first: PaginatedSource<IdentifiedList<Int, Post>> = mapped[1]
     val post: Availability<Post> = first[1]
-    mapped[1].mutations(listOf(Post(3, "edited")))
+    mapped[1].mutate(listOf(Post(3, "edited")))
     mapped[1].markStale()
 }
 
 private suspend fun consumer(scope: CoroutineScope) {
     val counter = Bucket(LocalSource.memory(0)) { updateValue { old, delta: Int -> old + delta } }
-    counter.mutations(1)
+    counter.mutate(1)
     val count: Int = counter.value.getOrElse { 0 }
     val optionalCount: Int? = counter.value.getOrNull()
     val changed = Bucket(RemoteSource.snapshot { "draft" }) {
         updateValue({ _, title: String -> title }) { MutationConfirmation.updated(it.trim()) }
     }
-    val title: String = changed.mutations(" edited ")
+    val title: String = changed.mutate(" edited ")
     val local: Bucket<String?, LoadingKind.Local> = Bucket(LocalSource.memory(initialValue = null))
     local.load(LoadPolicy.Local)
     val source: Source<String?> = local
@@ -82,7 +88,7 @@ private suspend fun consumer(scope: CoroutineScope) {
         next = { Page(IdentifiedList(listOf(Post(8, it)), Post::id), null) },
     )) { updateItem(Rename::key) { post, change -> post.copy(title = change.title) } }
     val localPost: Availability<Post> = localPosts[7]
-    localPosts.mutations(Rename(7, "new"))
+    localPosts.mutate(Rename(7, "new"))
     val pages = RemoteSource.initial(
         first = { Page(IdentifiedList(listOf(Post(7, "a")), Post::id), "cursor") },
         next = { Page(IdentifiedList(listOf(Post(7, it)), Post::id), null) },
@@ -101,11 +107,17 @@ private suspend fun consumer(scope: CoroutineScope) {
     for (target in session) target.reset()
     loaders["a"].markStale()
     loaders["a"].load(LoadPolicy.Remote)
-    editors["a"].mutations.rename(Rename(7, "new"))
+    editors["a"].rename(Rename(7, "new"))
     editFeed(feeds["a"])
+    val titles = Mapped(feeds) { posts -> posts.map(Post::title) }
+    val create: Mutation<String, Post> = titles["a"].create
+    val createId: Mutation<Rename, Int> = create.mapInput(Rename::title).mapOutput(Post::id)
+    val forwarded: Mutation<String, Post> = Editor(titles["a"]).create
+    val explicit: Mutation<Rename, Int> = editable.mutation(PostEdits::rename)
+    titles["a"].clear()
     val partitions: Partitioned<String, MutableRemotePaginatedBucket<IdentifiedList<Int, Post>, PostEdits>> =
         Partitioned { editable }
-    partitions["a"].mutations.rename(Rename(7, "published"))
+    partitions["a"].rename(Rename(7, "published"))
     editable.loadNext()
     val view: PaginatedSource<IdentifiedList<Int, Post>> = editable
     val readOnly: PaginatedSource<IdentifiedList<Int, Post>> = Bucket(pages)

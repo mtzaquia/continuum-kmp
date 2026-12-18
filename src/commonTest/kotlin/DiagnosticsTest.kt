@@ -52,10 +52,10 @@ class DiagnosticsTest {
                 }
                 bucket.load()
                 if (reject) {
-                    assertSame(denied, assertFails { bucket.mutations("private-edit") })
+                    assertSame(denied, assertFails { bucket.mutate("private-edit") })
                     assertEquals("private-old", bucket.value.get())
                 } else {
-                    assertEquals("private-receipt", bucket.mutations("private-edit"))
+                    assertEquals("private-receipt", bucket.mutate("private-edit"))
                     assertEquals("private-saved", bucket.value.get())
                 }
                 assertNull(bucket.error)
@@ -167,13 +167,13 @@ class DiagnosticsTest {
                 local = LocalSource.read({ Availability.Unavailable }) { it.payload },
                 mutations = ::Edits,
             )
-            val rename = bucket.mutations.rename
-            assertSame(rename, bucket.mutations.rename)
+            val rename = bucket.mutation(Edits::rename)
+            assertSame(rename, bucket.mutation(Edits::rename))
             rename("private-missing")
             bucket.load()
             assertEquals("private-receipt", rename("private-input"))
-            bucket.mutations.missing()
-            bucket.mutations.ignore()
+            bucket.mutation(Edits::missing)()
+            bucket.mutation(Edits::ignore)()
             val text = lines.value.joinToString()
             assertFalse("private-" in text)
             if (DIAGNOSTICS) {

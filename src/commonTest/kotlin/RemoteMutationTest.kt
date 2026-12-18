@@ -16,11 +16,15 @@ class RemoteMutationTest {
         val clear = scope.update<Unit> { _, _ -> Unavailable }
     }
 
+    private val Mutating<PostEdits>.create get() = mutation(PostEdits::create)
+    private val Mutating<PostEdits>.rename get() = mutation(PostEdits::rename)
+    private val Mutating<PostEdits>.clear get() = mutation(PostEdits::clear)
+
     @Test fun savedAdaptersConvertUnitAndKeepTheirOwnerAcrossReset() = bucketScenario {
         val bucket = Bucket(RemoteSource.snapshot { 1 }) {
             remote { input: Int -> assertEquals(42, input) }
         }.tested(::Mapped)
-        val submit = bucket.mutations.mapInput { _: Unit -> 42 }.mapOutput { "Done" }
+        val submit = bucket.mutate.mapInput { _: Unit -> 42 }.mapOutput { "Done" }
         bucket.reset()
         assertEquals("Done", submit())
         assertEquals(1, bucket.value.get())
@@ -36,11 +40,11 @@ class RemoteMutationTest {
                 input
             }
         }.tested(::Mapped)
-        val first = async { bucket.mutations(1) }
+        val first = async { bucket.mutate(1) }
         started.await()
         val inputs = mutableListOf<String>()
         val outputs = mutableListOf<Int>()
-        val submit = bucket.mutations
+        val submit = bucket.mutate
             .mapInput { input: String -> inputs += input; input.length }
             .mapOutput { output -> outputs += output; output.toString() }
         val queued = async(start = CoroutineStart.UNDISPATCHED) { runCatching { submit("ab") } }
@@ -60,15 +64,15 @@ class RemoteMutationTest {
             Bucket(RemoteSource.snapshot { posts }, LocalSource.memory(posts), mutations = ::PostEdits)
         }.tested(::Mapped)
         val editor: Mutating<PostEdits> = feeds["a"]
-        val rename = editor.mutations.rename
+        val rename = editor.rename
         assertEquals(Post(1, "new"), rename(Rename(1, " new ")))
         assertEquals("new", feeds["a"][1].get().title)
         assertEquals("b", feeds["b"][1].get().title)
         feeds["a"].reset()
-        assertEquals(1, editor.mutations.create(Post(1, "a")))
+        assertEquals(1, editor.create(Post(1, "a")))
         rename(Rename(1, "again"))
         assertEquals("again", feeds["a"][1].get().title)
-        editor.mutations.clear()
+        editor.clear()
         assertFalse(feeds["a"].isLoaded)
         assertTrue(feeds["b"].isLoaded)
     }
@@ -90,7 +94,7 @@ class RemoteMutationTest {
             }
         }.tested(::Mapped)
         bucket.load()
-        val id: Int = bucket.mutations(" draft ")
+        val id: Int = bucket.mutate(" draft ")
         assertEquals(7, id)
         assertEquals(Post(7, "draft"), bucket.value.get().single())
         assertEquals(2, disk.size)
@@ -104,7 +108,7 @@ class RemoteMutationTest {
             updateValue({ _, n: Int -> n }) { MutationConfirmation.updated(it + 1) }
         }.tested(::Mapped)
         bucket.load()
-        assertEquals(3, bucket.mutations(2))
+        assertEquals(3, bucket.mutate(2))
         assertEquals(30, bucket.value.get())
     }
 
@@ -123,7 +127,7 @@ class RemoteMutationTest {
             }.tested(::Mapped)
             bucket.load()
             bucket.loadNext()
-            assertEquals("receipt", bucket.mutations())
+            assertEquals("receipt", bucket.mutate())
             assertSame(if (fails) failure else null, bucket.error)
             assertEquals(if (fails) listOf(1, 2) else listOf(10), bucket.value.get())
             bucket.loadNext()
@@ -138,7 +142,7 @@ class RemoteMutationTest {
             local = LocalSource.read({ Available(1) }) { throw failure },
         ) { remote { _: Unit -> "receipt" } }.tested(::Mapped)
         bucket.load()
-        assertEquals("receipt", bucket.mutations())
+        assertEquals("receipt", bucket.mutate())
         assertSame(failure, bucket.error)
         assertEquals(1, bucket.value.get())
     }
@@ -151,7 +155,7 @@ class RemoteMutationTest {
         }.tested(::Mapped)
         val loading = async { bucket.load() }
         started.await()
-        assertFailsWith<IllegalStateException> { bucket.mutations() }
+        assertFailsWith<IllegalStateException> { bucket.mutate() }
         assertTrue(bucket.isLoading)
         reply.complete(1)
         loading.await()
@@ -174,7 +178,7 @@ class RemoteMutationTest {
         val page = async { bucket.loadNext() }
         started.await()
         try {
-            bucket.mutations()
+            bucket.mutate()
             assertFalse(bucket.pagination.isLoadingNextPage)
         } finally { finish.complete(Unit) }
         assertFailsWith<CancellationException> { page.await() }
@@ -199,7 +203,7 @@ class RemoteMutationTest {
                     if (duringRefresh) 42 else { started.complete(Unit); finish.await() }
                 }
             }.tested(::Mapped)
-            val edit = async { bucket.mutations() }
+            val edit = async { bucket.mutate() }
             started.await()
             assertEquals(duringRefresh, bucket.isLoading)
             bucket.reset()
@@ -221,7 +225,7 @@ class RemoteMutationTest {
                 request.payload
             },
         ) { remote { _: Unit -> endpoint.await() } }.tested(::Mapped)
-        val first = async(start = CoroutineStart.UNDISPATCHED) { bucket.mutations() }
+        val first = async(start = CoroutineStart.UNDISPATCHED) { bucket.mutate() }
         bucket.reset()
         val newer = async { bucket.load(LoadPolicy.Remote) }
         writing.await()
@@ -248,11 +252,11 @@ class RemoteMutationTest {
                 },
                 mutations = ::Edits,
             ).tested(::Mapped)
-            val first = async { bucket.mutations.submit() }
+            val first = async { bucket.mutation(Edits::submit)() }
             started.await()
             if (cancel) first.cancel()
             val second = async(start = CoroutineStart.UNDISPATCHED) {
-                assertFailsWith<IllegalStateException> { bucket.mutations.increment() }
+                assertFailsWith<IllegalStateException> { bucket.mutation(Edits::increment)() }
             }
             assertFalse(second.isCompleted)
             assertTrue(bucket.isLoading)

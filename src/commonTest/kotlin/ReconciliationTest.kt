@@ -17,7 +17,7 @@ class ReconciliationTest {
                     MutationConfirmation.updated(Available(withContext(NonCancellable) { response.await() }))
                 }
             }.tested(::Mapped)
-            val call = async { bucket.mutations(2) }
+            val call = async { bucket.mutate(2) }
             started.await()
             assertEquals(2, bucket.value.get())
             call.cancel()
@@ -46,10 +46,10 @@ class ReconciliationTest {
         bucket.load(LoadPolicy.Remote)
         assertNotNull(bucket.error)
         val original = bucket.snapshots.value
-        bucket.mutations.first()
+        bucket.mutation { it.first }()
         assertEquals(original, bucket.snapshots.value)
         assertTrue(bucket.pagination.hasNextPage)
-        bucket.mutations.second()
+        bucket.mutation { it.second }()
         assertFalse(bucket.pagination.hasNextPage)
         assertTrue(bucket.snapshots.value.idle)
         assertFailsWith<InitialPageNotLoaded> { bucket.loadNext() }
@@ -68,8 +68,8 @@ class ReconciliationTest {
         bucket.load()
         bucket.load(LoadPolicy.Remote)
         val loadError = assertNotNull(bucket.error)
-        bucket.mutations(false)
-        assertFails { bucket.mutations(true) }
+        bucket.mutate(false)
+        assertFails { bucket.mutate(true) }
         assertSame(loadError, bucket.error)
         assertTrue(bucket.pagination.hasNextPage)
         assertEquals(listOf(1, 7), bucket.value.get())
@@ -92,7 +92,7 @@ class ReconciliationTest {
             } },
         ).tested(::Mapped)
         bucket.load()
-        bucket.mutations(1)
+        bucket.mutate(1)
         assertEquals(listOf(4), disk.ids)
         assertSame(disk, bucket.value.get())
         assertEquals("confirmed", bucket[4].get().label)
@@ -116,15 +116,15 @@ class ReconciliationTest {
             mutations = ::Edits,
         ).tested(::Mapped)
         bucket.load()
-        val result = bucket.mutations.confirm()
+        val result = bucket.mutation(Edits::confirm)()
         assertEquals(3, result)
         assertFails { bucket.reset() }
         reject = false
-        assertFails { bucket.mutations.fail() }
+        assertFails { bucket.mutation(Edits::fail)() }
         bucket.load(LoadPolicy.Local)
         assertEquals(Available(2), disk)
         assertEquals(3, bucket.value.get())
-        bucket.mutations.increment()
+        bucket.mutation(Edits::increment)()
         assertEquals(4, disk.get())
         disk = Available(5)
         bucket.load(LoadPolicy.Local)
@@ -149,7 +149,7 @@ class ReconciliationTest {
                 mutations = { updateValue({ old, _: Int -> old }) { MutationConfirmation.updated(it) } },
             ).tested(::Mapped)
             bucket.load(LoadPolicy.Local)
-            assertEquals(2, bucket.mutations(2))
+            assertEquals(2, bucket.mutate(2))
             val refresh = async { bucket.load(policy) }
             writing.await()
             assertEquals(2, bucket.value.get())
@@ -178,7 +178,7 @@ class ReconciliationTest {
             mutations = { updateValue({ old, _: Int -> old }) { MutationConfirmation.updated(it) } },
         ).tested(::Mapped)
         bucket.load()
-        val edit = async { bucket.mutations(5) }
+        val edit = async { bucket.mutate(5) }
         writing.await()
         val reset = async(start = CoroutineStart.UNDISPATCHED) { runCatching { bucket.reset() } }
         assertEquals(5, bucket.value.get())
@@ -192,17 +192,19 @@ class ReconciliationTest {
     @Test fun skippedEditsLeaveInflightLoadAlone() = bucketScenario {
         val started = CompletableDeferred<Unit>()
         val reply = CompletableDeferred<Int>()
+        class Edits(scope: RemoteMutationScope<Int>) {
+            val skip = scope.noChange<Unit>()
+            val local = scope.updateValue<Unit> { value, _ -> value + 1 }
+            val remote = scope.updateValue({ _, _: Unit -> error("missing") }) { MutationConfirmation.Acknowledged }
+        }
         val bucket = Bucket(
             remote = RemoteSource.snapshot { started.complete(Unit); reply.await() },
-            mutations = {
-                listOf(noChange<Unit>(), updateValue<Unit> { value, _ -> value + 1 },
-                    updateValue({ _, _: Unit -> error("missing") }) { MutationConfirmation.Acknowledged })
-            },
+            mutations = ::Edits,
         ).tested(::Mapped)
         val load = async { bucket.load() }
         started.await()
-        for (op in bucket.mutations) {
-            op()
+        for (select in listOf(Edits::skip, Edits::local, Edits::remote)) {
+            bucket.mutation(select)()
             assertTrue(bucket.isLoading)
         }
         reply.complete(9)
@@ -222,7 +224,7 @@ class ReconciliationTest {
             ).tested(::Mapped)
             val load = async { bucket.load(LoadPolicy.Remote) }
             loading.await()
-            val edit = async(start = CoroutineStart.UNDISPATCHED) { bucket.mutations(Unit) }
+            val edit = async(start = CoroutineStart.UNDISPATCHED) { bucket.mutate(Unit) }
             assertTrue(bucket.isLoading)
             if (loadFirst) { refreshing.complete(2); load.await() }
             endpoint.complete(10)
@@ -247,7 +249,7 @@ class ReconciliationTest {
             val old = async { bucket.load(LoadPolicy.Remote) }
             started.await()
             try {
-                if (reset) bucket.reset() else bucket.mutations(12)
+                if (reset) bucket.reset() else bucket.mutate(12)
                 bucket.load(LoadPolicy.Remote)
             } finally { reply.complete(1) }
             old.await()
@@ -266,7 +268,7 @@ class ReconciliationTest {
                     MutationConfirmation.updated(Available(response.await()))
                 } },
             ).tested(::Mapped)
-            val edit = async(start = CoroutineStart.UNDISPATCHED) { bucket.mutations(2) }
+            val edit = async(start = CoroutineStart.UNDISPATCHED) { bucket.mutate(2) }
             val wait = async(start = CoroutineStart.UNDISPATCHED) { bucket.load(policy) }
             assertFalse(wait.isCompleted)
             assertEquals(0, calls)

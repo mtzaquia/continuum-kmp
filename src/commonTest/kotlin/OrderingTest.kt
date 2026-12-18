@@ -24,7 +24,7 @@ class OrderingTest {
         ).tested(::Mapped)
         bucket.load()
         disk = Available(8)
-        val edit = async { runCatching { bucket.mutations(12) } }
+        val edit = async { runCatching { bucket.mutate(12) } }
         entered.await()
         assertEquals(12, disk.get())
         assertFailsWith<IllegalStateException> { bucket.reset() }
@@ -95,7 +95,7 @@ class OrderingTest {
         ).tested(::Mapped)
         val load = async { bucket.load() }
         writing.await()
-        val mutation = async(start = CoroutineStart.UNDISPATCHED) { bucket.mutations(2) }
+        val mutation = async(start = CoroutineStart.UNDISPATCHED) { bucket.mutate(2) }
         assertFalse(mutation.isCompleted)
         release.complete(Unit)
         load.await()
@@ -224,9 +224,9 @@ class OrderingTest {
                 MutationConfirmation.updated(10)
             }
         }.tested(::Mapped)
-        val first = async { bucket.mutations(1) }
+        val first = async { bucket.mutate(1) }
         started.await()
-        val second = async(start = CoroutineStart.UNDISPATCHED) { bucket.mutations(2) }
+        val second = async(start = CoroutineStart.UNDISPATCHED) { bucket.mutate(2) }
         bucket.reset()
         reply.complete(Unit)
         assertEquals(10, first.await())

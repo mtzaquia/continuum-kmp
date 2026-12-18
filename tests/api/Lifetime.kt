@@ -20,13 +20,19 @@ private fun expectReleased(ref: WeakReference<*>) {
 }
 private fun submit(bucket: Mutating<Mutation<Payload, Unit>>) : WeakReference<Payload> {
     val item = Payload(2)
-    runBlocking { bucket.mutations(item); bucket.mutations(Payload(3)) }
+    runBlocking { bucket.mutate(item); bucket.mutate(Payload(3)) }
     return WeakReference(item)
 }
+private class Edits(scope: MutationScope<Int>) {
+    val replace by scope.updateValue { _, n: Int -> n }
+}
+private val Mutating<Edits>.replace get() = mutation(Edits::replace)
+
 private fun exerciseBinding(): WeakReference<Source<Int>> {
     fun bind(): Pair<Mutation<Int, Unit>, WeakReference<Source<Int>>> {
-        val bucket = Bucket(LocalSource.memory(1)) { updateValue { _, n: Int -> n } }
-        return bucket.mutations to WeakReference(bucket)
+        val bucket = Bucket(LocalSource.memory(1), mutations = ::Edits)
+        val mapped = Mapped(bucket, Int::toString)
+        return mapped.replace to WeakReference(bucket)
     }
     val (replace, owner) = bind()
     System.gc()

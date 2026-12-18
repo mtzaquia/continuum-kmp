@@ -11,9 +11,9 @@ class CompositionTest {
         val label = MutableStateFlow("new")
         Composition(count.combine(Input(label))) { (n, text) -> "$n $text" }.use { summary ->
             assertEquals("1 new", summary.value.get())
-            count.mutations(2)
+            count.mutate(2)
             summary.snapshots.first { it.value == Available("2 new") }
-            count.mutations(3)
+            count.mutate(3)
             summary.snapshots.first { it.value == Available("3 new") }
             label.value = "read"
             summary.snapshots.first { it.value == Available("3 read") }
@@ -41,7 +41,7 @@ class CompositionTest {
                 source.snapshots.first { it.value.get().size == 2 }
                 assertEquals(Available("xx"), source[2])
                 assertFalse(view.pagination.hasNextPage)
-                assertEquals(Unit, view.mutations(3))
+                assertEquals(Unit, view.mutate(3))
                 assertEquals(Available("ONE"), view[3])
                 view.load(LoadPolicy.Remote)
                 assertEquals(Available("one"), view[3])

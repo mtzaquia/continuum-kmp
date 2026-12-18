@@ -136,27 +136,31 @@ open class RemotePaginatedBucket<T> internal constructor(
 class MutableLocalBucket<T, M> internal constructor(
     name: String, local: LocalSource<T>, build: MutationScope<T>.() -> M,
 ) : LocalBucket<T>(name, local), Mutating<M> {
-    override val mutations = MutationScope(this).build()
+    private val operations = MutationScope(this).build()
+    override fun <I, O> mutation(select: (M) -> Mutation<I, O>) = select(operations)
 }
 
 class MutableRemoteBucket<T, M> internal constructor(
     name: String, local: LocalSource<T>, remote: RemoteSource<T, LoadingKind.Remote>,
     build: RemoteMutationScope<T>.() -> M,
 ) : RemoteBucket<T>(name, local, remote), Mutating<M> {
-    override val mutations = RemoteMutationScope(this).build()
+    private val operations = RemoteMutationScope(this).build()
+    override fun <I, O> mutation(select: (M) -> Mutation<I, O>) = select(operations)
 }
 
 class MutableLocalPaginatedBucket<T, M> internal constructor(
     name: String, local: LocalPageSource<T>, build: MutationScope<T>.() -> M,
 ) : LocalPaginatedBucket<T>(name, local), Mutating<M> {
-    override val mutations = MutationScope(this).build()
+    private val operations = MutationScope(this).build()
+    override fun <I, O> mutation(select: (M) -> Mutation<I, O>) = select(operations)
 }
 
 class MutableRemotePaginatedBucket<T, M> internal constructor(
     name: String, local: PaginatedLocalSource<T>, remote: RemoteSource<out T, LoadingKind.RemotePaginated>,
     build: RemoteMutationScope<T>.() -> M,
 ) : RemotePaginatedBucket<T>(name, local, remote), Mutating<M> {
-    override val mutations = RemoteMutationScope(this).build()
+    private val operations = RemoteMutationScope(this).build()
+    override fun <I, O> mutation(select: (M) -> Mutation<I, O>) = select(operations)
 }
 
 internal data class Published<T>(

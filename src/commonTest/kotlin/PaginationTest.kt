@@ -17,7 +17,7 @@ class PaginationTest {
         }.tested(::Mapped)
         assertNull(bucket[-1].get())
         assertEquals(Unavailable, bucket[42])
-        bucket.mutations(-1)
+        bucket.mutate(-1)
         assertEquals(listOf(1, 2), bucket.value.get().ids)
     }
 
@@ -242,7 +242,7 @@ class PaginationTest {
             } },
         ).tested(::Mapped)
         bucket.load()
-        assertEquals(listOf(5), bucket.mutations(5))
+        assertEquals(listOf(5), bucket.mutate(5))
         bucket.load(LoadPolicy.Local)
         assertFails { bucket.loadNext() }
         assertEquals(Available(listOf(5)), bucket.value)

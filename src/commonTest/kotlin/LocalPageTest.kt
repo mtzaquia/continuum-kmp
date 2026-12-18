@@ -86,7 +86,7 @@ class LocalPageTest {
             next = { Page(rows(Row(2, "updated"), Row(it, "three")), null) },
         )) { updateItem(Row::id) { _, row -> row } }.tested(::Mapped)
         bucket.load()
-        bucket.mutations(Row(1, "edited"))
+        bucket.mutate(Row(1, "edited"))
         bucket.loadNext()
         assertEquals(listOf("edited", "updated", "three"), bucket.value.get().map { it.title })
         bucket.load(LoadPolicy.Local)

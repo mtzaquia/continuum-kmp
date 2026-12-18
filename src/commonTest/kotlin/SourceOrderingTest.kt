@@ -18,13 +18,13 @@ class SourceOrderingTest {
             mutations = { update { _, value: Availability<Int?> -> value } },
         ).tested(::Mapped)
         bucket.load()
-        bucket.mutations(Available(null))
+        bucket.mutate(Available(null))
         assertEquals(Available(null), disk)
         bucket.reset()
         assertFalse(bucket.isLoaded)
         bucket.load()
         assertEquals(Available(null), bucket.value)
-        bucket.mutations(Unavailable)
+        bucket.mutate(Unavailable)
         assertEquals(Unavailable, disk)
         bucket.load()
         assertFalse(bucket.isLoaded)
@@ -49,7 +49,7 @@ class SourceOrderingTest {
             } },
         ).tested(::Mapped)
         bucket.load()
-        val edit = async { bucket.mutations(2) }
+        val edit = async { bucket.mutate(2) }
         entered.await()
         assertEquals(Available(2), disk)
         try { bucket.reset() } finally { finish.complete(Unit) }
@@ -161,7 +161,7 @@ class SourceOrderingTest {
     @Test fun concurrentPartitionEditsDeriveFromLastCommittedValue() = bucketScenario {
         val local = LocalSource.memory(0)
         val parts = Partitioned { _: String -> Bucket(local) { update { it, delta: Int -> Available(it + delta) } } }.tested(::Mapped)
-        List(32) { async(Dispatchers.Default) { parts["left"].mutations(1) } }.awaitAll()
+        List(32) { async(Dispatchers.Default) { parts["left"].mutate(1) } }.awaitAll()
         assertEquals(32, parts["left"].value.get())
         assertEquals(0, parts["right"].value.get())
     }
@@ -176,11 +176,11 @@ class SourceOrderingTest {
                 MutationConfirmation.Acknowledged
             }
         }.tested(::Mapped)
-        val first = async { bucket.mutations(1) }
+        val first = async { bucket.mutate(1) }
         entered.await()
-        val second = launch(start = CoroutineStart.UNDISPATCHED) { bucket.mutations(2) }
+        val second = launch(start = CoroutineStart.UNDISPATCHED) { bucket.mutate(2) }
         second.cancel()
-        val third = async(start = CoroutineStart.UNDISPATCHED) { bucket.mutations(3) }
+        val third = async(start = CoroutineStart.UNDISPATCHED) { bucket.mutate(3) }
         assertEquals(listOf(1), operations)
         release.complete(Unit)
         first.await()
@@ -202,7 +202,7 @@ class SourceOrderingTest {
         bucket.load()
         val pending = async { bucket.loadNext() }
         started.await()
-        bucket.mutations(20)
+        bucket.mutate(20)
         assertFailsWith<CancellationException> { pending.await() }
         assertTrue(bucket.pagination.hasNextPage)
         bucket.loadNext()

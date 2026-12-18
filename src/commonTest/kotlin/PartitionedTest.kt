@@ -20,7 +20,7 @@ class PartitionedTest {
         assertSame<Any>(loader, editor)
         loader.load(LoadPolicy.Remote)
         assertFalse(readers["A"].value.get())
-        editor.mutations(true)
+        editor.mutate(true)
         loader.load(LoadPolicy.Local)
         assertTrue(readers["A"].value.get())
         loader.markStale()

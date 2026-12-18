@@ -200,7 +200,7 @@ class LoadParityTest {
             }
         }.tested(::Mapped)
         bucket.load()
-        val mutation = async { bucket.mutations(Unit) }
+        val mutation = async { bucket.mutate(Unit) }
         editing.await()
         val refresh = launch(start = CoroutineStart.UNDISPATCHED) { bucket.load(LoadPolicy.Remote) }
         val page = launch(start = CoroutineStart.UNDISPATCHED) { bucket.loadNext() }

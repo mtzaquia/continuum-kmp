@@ -185,7 +185,7 @@ class StaleMarkTest {
                     MutationConfirmation.updated(7)
                 }
             }.tested(::Mapped)
-            val edit = async(start = CoroutineStart.UNDISPATCHED) { runCatching { bucket.mutations() } }
+            val edit = async(start = CoroutineStart.UNDISPATCHED) { runCatching { bucket.mutate() } }
             assertEquals(8, bucket.value.get())
             bucket.markStale()
             finish.complete(Unit)
@@ -208,10 +208,10 @@ class StaleMarkTest {
                 },
             ) { remote { reject: Boolean -> endpoints++; check(!reject); 42 } }.tested(::Mapped)
             bucket.load()
-            assertFailsWith<IllegalStateException> { bucket.mutations(true) }
+            assertFailsWith<IllegalStateException> { bucket.mutate(true) }
             bucket.load()
             assertEquals(0, loads)
-            assertEquals(42, bucket.mutations(false))
+            assertEquals(42, bucket.mutate(false))
             assertNotNull(bucket.error)
             assertEquals(9, bucket.value.get())
             bucket.load()

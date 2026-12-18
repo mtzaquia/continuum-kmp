@@ -62,7 +62,7 @@ class RelationshipParityTest {
         }) { updateValue { _, record: Record -> listOf(record) } }
         val posts = Mapped(base) { it.map(::Post) }
         posts.load()
-        val edit = launch { posts.mutations(optimistic) }
+        val edit = launch { posts.mutate(optimistic) }
         writing.await()
         assertSame(optimistic, posts.value.get().single().record)
 
@@ -95,7 +95,7 @@ class RelationshipParityTest {
         Composition(input) { it.related.getValue(1) }.use { result ->
             root.load()
             result.snapshots.first { it.value == Available(1) }
-            root.mutations()
+            root.mutate()
             result.snapshots.first { it.value == Available(2) }
             assertEquals(2, calls)
         }

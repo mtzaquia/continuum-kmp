@@ -69,10 +69,14 @@ interface Paginating {
     suspend fun loadNext()
 }
 
-/** Expose only the operations bound to a particular bucket. */
+/** Select a bound operation from the mutation set built for this bucket. */
 interface Mutating<out M> {
-    val mutations: M
+    /** Expose a named call with `val Mutating<PostEdits>.create get() = mutation(PostEdits::create)`. */
+    fun <I, O> mutation(select: (M) -> Mutation<I, O>): Mutation<I, O>
 }
+
+/** A builder returning a single operation needs no named set. */
+val <I, O> Mutating<Mutation<I, O>>.mutate: Mutation<I, O> get() = mutation { it }
 
 /** Clear published state and pagination while keeping subscribers connected. */
 interface Resetting {

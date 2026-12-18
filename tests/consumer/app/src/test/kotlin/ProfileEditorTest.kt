@@ -5,6 +5,7 @@ import org.junit.Assert.*
 import org.junit.Test
 import sample.ProfileDTO
 import sample.Repository
+import sample.rename
 
 class ProfileEditorTest {
     @Test fun oneEditorFollowsSharedEditsAndKeepsItsBoundOperationAcrossReset() = runBlocking {
@@ -18,7 +19,7 @@ class ProfileEditorTest {
             assertEquals(saved, editor.profile.value.get())
             assertEquals(ProfileDTO("Sam"), repository.profile.value.get())
 
-            repository.profile.mutations.rename("Grace")
+            repository.profile.rename("Grace")
             assertEquals(Profile("Grace"), editor.profile.value.get())
             repository.profile.reset()
             assertFalse(editor.profile.isLoaded)

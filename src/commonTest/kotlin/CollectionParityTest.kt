@@ -16,7 +16,7 @@ class CollectionParityTest {
             updateValue { _, list: IdentifiedList<Int, Card> -> list }
         }.tested(::Mapped)
         val b = Bucket(LocalSource.memory(byId), name = "cards").tested(::Mapped)
-        a.mutations(byCode)
+        a.mutate(byCode)
         assertEquals(cards.first(), a[10].get())
         assertEquals(Unavailable, a[1])
         assertEquals(cards.first(), b[1].get())
@@ -35,7 +35,7 @@ class CollectionParityTest {
                 error("rejected")
             }
         }.tested(::Mapped)
-        val edit = async { runCatching { bucket.mutations(1) } }
+        val edit = async { runCatching { bucket.mutate(1) } }
         entered.await()
         assertEquals(Unavailable, bucket[1])
         assertEquals(listOf(3, 2), bucket.value.get().ids)
@@ -70,7 +70,7 @@ class CollectionParityTest {
         bucket.load()
         bucket.loadNext()
         assertEquals(30, bucket[2].get().code)
-        bucket.mutations(Card(1, 40))
+        bucket.mutate(Card(1, 40))
         assertEquals(listOf(Card(1, 40), Card(2, 30)), bucket.value.get())
     }
 
@@ -113,7 +113,7 @@ class CollectionParityTest {
         assertEquals(listOf(1, 10), bucket.value.get())
         bucket.loadNext()
         assertEquals(listOf(1, 10, 2, 20), bucket.value.get())
-        bucket.mutations(3)
+        bucket.mutate(3)
         bucket.reset()
         assertEquals(listOf<PaginatedLocalWrite<List<Int>>>(
             PaginatedLocalWrite.InitialPage(listOf(1)), PaginatedLocalWrite.NextPage(listOf(2)),
@@ -158,7 +158,7 @@ class CollectionParityTest {
         val bucket = Bucket(LocalSource.memory(IdentifiedList(cards, Card::id))) {
             updateValue<Unit> { _, _ -> IdentifiedList(emptyList(), Card::id) }
         }.tested(::Mapped)
-        bucket.mutations(Unit)
+        bucket.mutate(Unit)
         assertTrue(bucket.value.get().isEmpty())
         assertFalse(bucket[1].isAvailable)
         assertTrue(bucket.isLoaded)

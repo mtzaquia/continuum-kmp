@@ -15,6 +15,8 @@ class ProfileEdits internal constructor(
     }
 }
 
+val Mutating<ProfileEdits>.rename get() = mutation(ProfileEdits::rename)
+
 class Repository : AutoCloseable {
     // Stand in for a server that normalizes names on write.
     private val server = MutableStateFlow(ProfileDTO("Ada"))
@@ -32,7 +34,7 @@ fun main() = runBlocking {
         source.load()
         check(source.snapshots.value.value.getOrElse { error("Missing profile") }.name == "Ada")
         val name = Mapped(owner, ProfileDTO::name)
-        val rename = source.mutations.rename.mapInput(ProfileDTO::name).mapOutput(ProfileDTO::name)
+        val rename = source.rename.mapInput(ProfileDTO::name).mapOutput(ProfileDTO::name)
         val saved = rename(ProfileDTO(" Grace "))
         check(saved == "Grace")
         check(source.value.get().name == saved)

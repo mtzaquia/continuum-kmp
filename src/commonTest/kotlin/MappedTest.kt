@@ -21,7 +21,7 @@ class MappedTest {
         val states = mutableListOf<Update<String?>>()
         val observer = launch(Dispatchers.Unconfined) { mapped.snapshots.collect { states += it } }
         val events = async(start = CoroutineStart.UNDISPATCHED) { mapped.updates.take(3).toList() }
-        mapped.mutations(2)
+        mapped.mutate(2)
         assertEquals(Available("2"), mapped.value)
         base.reset()
         observer.cancelAndJoin()
@@ -53,7 +53,7 @@ class MappedTest {
                 observed += it.value.get()
             }
         }
-        base.mutations(1)
+        base.mutate(1)
         observer.cancelAndJoin()
         assertEquals(2, calls.value)
         assertNotSame(readers.first(), observed.last())
@@ -75,7 +75,7 @@ class MappedTest {
         }) { updateValue { _, record: Record -> record } }
         val mapped = Mapped(base, ::Wrapper)
         mapped.load()
-        val edit = launch { mapped.mutations(optimistic) }
+        val edit = launch { mapped.mutate(optimistic) }
         writing.await()
         val proposed = mapped.value.get()
         assertSame(optimistic, proposed.record)
@@ -105,7 +105,7 @@ class MappedTest {
         }
         val expected = mutableListOf(mapped.value.get())
         for (n in 2..3) {
-            base.mutations(n)
+            base.mutate(n)
             expected += mapped.value.get()
         }
         resume.complete(Unit)
@@ -131,7 +131,7 @@ class MappedTest {
         first.reset()
         assertFalse(buckets[1].isLoaded)
         assertSame(second, mapped[2].value.get())
-        mapped[2].mutations(3)
+        mapped[2].mutate(3)
         assertEquals(3, buckets[2].value.get())
         assertEquals(3, mapped[2].value.get().id)
         assertEquals(listOf(1, 2, 3), calls)
@@ -204,8 +204,8 @@ class MappedTest {
     @Test fun endpointOutputIsIndependentOfTheMappedStoredValue() = scenario {
         val base = Bucket(RemoteSource.snapshot { 1 }) { remote { n: Int -> n + 1 } }
         val mapped = Mapped(base, ::Model)
-        assertSame(base.mutations, mapped.mutations)
-        val save = mapped.mutations.mapInput(Model::id).mapOutput(::Model)
+        assertSame(base.mutate, mapped.mutate)
+        val save = mapped.mutate.mapInput(Model::id).mapOutput(::Model)
         assertEquals(3, save(Model(2)).id)
         assertEquals(1, mapped.value.get().id)
     }
@@ -222,7 +222,7 @@ class MappedTest {
         }
         val mapped = Mapped(base) { it * 10 }
         var converted = false
-        val edit = mapped.mutations.mapInput(String::length).mapOutput { converted = true }
+        val edit = mapped.mutate.mapInput(String::length).mapOutput { converted = true }
         val result = async { runCatching { edit("ab") } }
         started.await()
         assertEquals(2, base.value.get())

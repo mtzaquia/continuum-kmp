@@ -18,7 +18,7 @@ class ObservationTest {
                 }
             }
             for (i in 1..4) {
-                bucket.mutations(i)
+                bucket.mutate(i)
                 derived.load()
             }
             assertEquals(4, derived.updates.first().value.get())
@@ -47,7 +47,7 @@ class ObservationTest {
             val observer = launch(Dispatchers.Unconfined) { stream.collect { records += it.value.get() } }
             observer to records
         }
-        val edit = launch { bucket.mutations(optimistic) }
+        val edit = launch { bucket.mutate(optimistic) }
         writing.await()
         assertSame(optimistic, bucket.value.get())
         finish.complete(Unit)
@@ -75,7 +75,7 @@ class ObservationTest {
         val original = counter()
         val active = original.tested(::Mapped)
         val first = async(start = CoroutineStart.UNDISPATCHED) { active.updates.take(2).toList() }
-        active.mutations(0)
+        active.mutate(0)
         active.reset()
         active.reset()
         assertEquals(Unavailable, active.snapshots.first().value)

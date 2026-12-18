@@ -2,13 +2,16 @@
 
 Continuum shares a current snapshot between readers. A bucket can read local storage, refresh from a service, page through results and apply typed edits. Observers stay subscribed across load failures and resets.
 
-This Kotlin port tracks [Continuum](https://github.com/mtzaquia/continuum). The bucket logic and tests live in `commonMain` and `commonTest`. A small platform-specific weak reference lets the bucket release unused mapped views. Gradle targets Android, the JVM and Kotlin/Native for ARM64 iOS devices and simulators. Swift export and Swift packages are outside this project's current scope.
+Use Continuum from Kotlin on Android, the JVM and ARM64 iOS devices and simulators. The [Swift package](https://github.com/mtzaquia/continuum) is distributed separately.
 
-The [compatibility review](docs/parity.md) identifies the exact Swift revision, maps each Swift suite to the Kotlin tests and explains the differences in observation, lifetime and diagnostics.
+- [Start with a bucket](#start-with-a-bucket) and [choose capabilities](#choose-capabilities).
+- [Load and persist data](#loading-and-persistence), [reset on invalidation](#reset-on-invalidation) and [page through collections](#pagination-and-indexed-snapshots).
+- [Declare typed edits](#typed-mutations), [map domain models](#map-a-bucket-to-a-domain-model) and [combine live inputs](#derived-values-and-relationships).
+- [Migrate from 0.0.2 and review Kotlin release history](docs/migrating-from-0.0.2.md).
 
 ## Installation
 
-Use `0.0.3-SNAPSHOT` for the latest successful build of `main`. The [direct mutation calls](docs/direct-mutations.md) shown here require a build containing that change. To try the current checkout, [build locally](#build-and-verify). For a fixed release, use [0.0.2 and its matching examples](https://github.com/mtzaquia/continuum-kmp/tree/v0.0.2#typed-mutations).
+This guide covers `0.0.3-SNAPSHOT`. For a fixed version, use [0.0.2 and its matching examples](https://github.com/mtzaquia/continuum-kmp/tree/v0.0.2#typed-mutations). For local changes, [build the Maven repository](#build-and-verify).
 
 The [snapshot workflow](.github/workflows/snapshots.yml) publishes each push to `main` after the tests and consumer builds pass, while the project version ends in `-SNAPSHOT`. The same snapshot coordinate can resolve to a newer build. Use `--refresh-dependencies` with Gradle or `-U` with Maven to check for updates.
 
@@ -106,15 +109,19 @@ For a JVM project, add the repository and the JVM artifact to `pom.xml`.
 
 ## Start with a bucket
 
-The examples use `com.mtzaquia.continuum.*`. Call suspending operations from a coroutine.
+Call suspending operations from a coroutine. This example needs only the runtime.
 
 ```kotlin
-val nickname = Bucket(LocalSource.memory<String?>(initialValue = null))
-check(nickname.isLoaded)
-check(nickname.value.getOrElse { "guest" } == null)
+import com.mtzaquia.continuum.*
 
-nickname.reset()
-check(nickname.value.getOrElse { "guest" } == "guest")
+suspend fun checkNickname() {
+    Bucket(LocalSource.memory<String?>(initialValue = null)).use { nickname ->
+        check(nickname.isLoaded)
+        check(nickname.value.getOrElse { "guest" } == null)
+        nickname.reset()
+        check(nickname.value.getOrElse { "guest" } == "guest")
+    }
+}
 ```
 
 [Availability](src/commonMain/kotlin/Update.kt) distinguishes a successful nullable result from a missing snapshot. Use `getOrElse` for a fallback only when unavailable, `getOrNull()` when either case can be null, and `get()` to throw `UnavailableException` on a missing value. A seed becomes the first value. Reset clears it permanently for that bucket.
@@ -135,6 +142,7 @@ val observer = scope.launch {
 messages.load()
 // When the screen leaves
 observer.cancel()
+messages.close()
 ```
 
 - `snapshots` is a read-only `StateFlow<Update<T>>`. Each collector starts with the latest state, including idle. Equal updates are skipped and slow collectors can skip intermediate values.
@@ -206,6 +214,7 @@ Every bucket owns one writable local source. The default uses the published valu
 ```kotlin
 val local = LocalSource.read(
     database::readProfile, // Returns Availability<Profile>
+    invalidations = profileChanges, // Optional Flow<*>
     write = { request ->
         when (request) {
             is LocalWrite.Replace -> database.commitProfile(request.value)
@@ -230,6 +239,14 @@ If a snapshot source throws `CancellationException` during a read, fetch or writ
 
 A forced refresh can supersede an in-flight page. Reserved writes finish before competing edits, resets or forced refreshes proceed. Avoid awaiting a queued operation on the same bucket from a source or mutation callback.
 
+### Reset on invalidation
+
+Pass an event flow to the local source. Each bucket collects it once until the flow ends or the bucket closes. Use a `SharedFlow` to broadcast the same event to several buckets. A mapped view follows the original bucket's reset without collecting the signal again.
+
+Each event runs `reset()`. Observers see an unavailable snapshot and any cursor is cleared. A custom store receives `LocalWrite.Reset` or `PaginatedLocalWrite.Reset`. It can keep or delete its rows and must return `Availability.Unavailable` either way. Keeping rows allows a later `load(LoadPolicy.Local)` to read them back.
+
+If the write throws, the store must remain unchanged. The bucket restores its committed state and keeps listening for the next event. Invalidation does not reload the data. Event delivery is asynchronous, so await `reset()` directly when other work must wait for the reset to finish.
+
 ### Mark a bucket stale
 
 When a change notification tells you a profile may be out of date, call `markStale()` on its remote-backed bucket. This synchronous call preserves the current value, error and page cursor. It starts no work and emits no update.
@@ -251,6 +268,7 @@ A local query can supply pages directly. Return `Page(messages, cursor)` when an
 ```kotlin
 val messages = Bucket(LocalPageSource.initial(
     { database.messages(limit = 50) },
+    invalidations = messageChanges,
     next = { cursor -> database.messages(before = cursor, limit = 50) },
 ))
 messages.load()
@@ -258,7 +276,7 @@ messages.loadNext()
 messages.load(LoadPolicy.Local) // Restart at page one
 ```
 
-Automatic loads reuse the accumulated rows. Both explicit local loads and `CompositionLoadPolicy.RemoteWhenAvailable` restart the query. A failed restart preserves the rows and cursor. Reset and invalidation discard both in memory. Persist edits explicitly in a mutation handler if they should change the database. Use `LocalPageSource.identified` to merge by ID, or pass `append` to `initial` for nested collections.
+Automatic loads reuse the accumulated rows. Both explicit local loads and `CompositionLoadPolicy.RemoteWhenAvailable` restart the query. A failed restart preserves the rows and cursor. Reset and invalidation discard the loaded rows and cursor in memory without writing to the database. The next load starts at page one. Persist edits explicitly in a mutation handler if they should change the database. Use `LocalPageSource.identified` to merge by ID, or pass `append` to `initial` for nested collections.
 
 A local query and a remote fetch cannot both own a cursor. When a remote feed owns the cursor, use `PaginatedLocalSource` to cache its pages.
 
@@ -296,13 +314,13 @@ val storage = PaginatedLocalSource.memory<Feed> { current, page ->
 }
 ```
 
-Use `PaginatedLocalSource.read` for a custom page store. Handle `PaginatedLocalWrite.InitialPage`, `NextPage`, `Replace` and `Reset`, returning the entire committed snapshot. Both store kinds distinguish `Replace(Available(null))` from `Replace(Unavailable)` (explicit removal). A reset may retain or clear data and must return `Unavailable`. The bucket restores a persisted optimistic edit before sending reset.
+When the server supplies pages, put the [invalidation flow](#reset-on-invalidation) on the local store, for example `PaginatedLocalSource.read(database::readPosts, invalidations = postChanges, write = database::writePosts)`. Handle `PaginatedLocalWrite.InitialPage`, `NextPage`, `Replace` and `Reset`, returning the entire committed snapshot. Both store kinds distinguish `Replace(Available(null))` from `Replace(Unavailable)` (explicit removal). A reset may retain or clear data and must return `Unavailable`. The bucket restores a persisted optimistic edit before sending reset.
 
 ## Typed mutations
 
-Group operations in a class. The bucket constructs it once, and each [mutation](src/commonMain/kotlin/Mutation.kt) stays bound to that bucket. The [optional plugin](#generate-mutation-calls) generates an extension property for each visible operation. With the runtime alone, [declare the properties yourself](docs/direct-mutations.md#runtime-only). The same names work on the original bucket, a mapped view, a selected partition and a caller holding only `Mutating<PostEdits>`.
+Group operations in a class. The bucket constructs it once, and each [mutation](src/commonMain/kotlin/Mutation.kt) stays bound to that bucket. The [optional plugin](#generate-mutation-calls) generates an extension property for each visible operation. With the runtime alone, [declare the names you need](#expose-named-operations). The same names work on the original bucket, a mapped view, a selected partition and a caller holding only `Mutating<PostEdits>`.
 
-See [migrating to direct calls](docs/direct-mutations.md) for existing code, wrappers and names that collide with bucket members.
+This example uses the indexed `pages` above and a service whose `create` and `rename` functions return `Post`. For a complete example with injected service calls, see [the migration guide](docs/migrating-from-0.0.2.md#replace-mutation-plans-with-bound-calls).
 
 ```kotlin
 data class Rename(val id: Int, val title: String)
@@ -327,7 +345,24 @@ val id: Int = editable.rename(Rename(7, "New title"))
 val create: Mutation<String, Post> = editable.create
 ```
 
+### Expose named operations
+
+Place `@MutationSet` on a public or internal top-level or nested class without `inner`. The processor generates extensions in the class's package for declared public and internal non-null `val` properties of type `Mutation<I, O>`. Inputs and outputs can be nullable. Internal declarations stay internal.
+
+For the runtime alone, omit `@MutationSet` and write the extensions alongside the set.
+
+```kotlin
+val Mutating<PostEdits>.create get() = mutation(PostEdits::create)
+val Mutating<PostEdits>.rename get() = mutation(PostEdits::rename)
+```
+
 Import the extension properties when calling them from another package. To select a call explicitly, use `val create = editable.mutation(PostEdits::create)`. A saved call retains the bucket and uses its current queue across resets.
+
+A wrapper can forward the whole set using `class PostEditor(posts: Mutating<PostEdits>) : Mutating<PostEdits> by posts`. For one operation, pass `editable.create`. A read-only `Source<T>` has no mutation access.
+
+Prefer a distinct name such as `resetDraft`. If a set declares a `reset` edit with `Unit` input, `bucket.reset()` clears a bucket that exposes `Resetting`. Through `val editor: Mutating<Edits> = bucket`, `editor.reset()` invokes the edit. Use `bucket.mutation(Edits::reset)()` to select the edit explicitly.
+
+### Handle results and failures
 
 Declaring an operation with `by` gives diagnostics its property name, such as `rename`. Using `=` keeps the same call syntax and logs the generic name `mutate`.
 
@@ -448,10 +483,10 @@ Use the Gradle wrapper with JDK 21 or later and Android SDK 37. The iOS tasks re
 ```sh
 ./gradlew jvmTest testAndroidHostTest assembleAndroidMain
 ./gradlew iosSimulatorArm64Test compileKotlinIosArm64
-./gradlew checkApi -I tests/api/check.gradle.kts
+./gradlew checkApi checkLifetime -I tests/api/check.gradle.kts
 ```
 
-For runnable examples, see the [shared tests](src/commonTest/kotlin). The optional API check compiles [consumer code](tests/api/Accepted.kt) against the Android library with no access to internal declarations. It also checks that the compiler rejects every marked misuse in [Rejected.kt](tests/api/Rejected.kt).
+The [shared tests](src/commonTest/kotlin) exercise direct buckets and identity-mapped views with the same [scenario runner](src/commonTest/kotlin/BucketForm.kt). The JVM lifetime checks verify that reset and cancellation release retained values. The optional API check compiles [consumer code](tests/api/Accepted.kt) against the Android library with no access to internal declarations. It also checks that the compiler rejects every marked misuse in [Rejected.kt](tests/api/Rejected.kt).
 
 To verify the publication, build a file-based Maven repository in `build/repo`, then run the [standalone consumer](tests/consumer). Its JVM and multiplatform modules apply the plugin. The Android app imports the generated JVM extension through its dependency on the networking module. Set `ANDROID_HOME` to your SDK for the standalone build.
 
@@ -474,3 +509,7 @@ The default artifact compiles out optional diagnostics. The Android KMP library 
 In a development build, `Continuum.debug` defaults to `Off`. Select `Continuum.DebugLogLevel.Normal` for requests, shared work, freshness, results and failures. Select `Trace` for setup, skipped edits, acknowledgments, confirmations, write kinds and individual relationship attempts.
 
 Follow the operation ID from a composition load through the buckets and lookups it starts. Each lookup attempt gets a separate ID, with `retry=true` on a retry. Changes observed independently of a load may have no matching caller. Use static bucket and mutation names without private data. Values, keys, cursors and error messages stay out of the log.
+
+## License
+
+[MIT](LICENSE)

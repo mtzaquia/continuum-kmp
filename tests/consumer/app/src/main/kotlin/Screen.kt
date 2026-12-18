@@ -1,6 +1,7 @@
 package sample.app
 
 import com.mtzaquia.continuum.*
+import sample.Profile
 import sample.profile
 
 suspend fun displayName(): String = profile().use { name ->
@@ -8,7 +9,9 @@ suspend fun displayName(): String = profile().use { name ->
     name.value.getOrElse { "Guest" }
 }
 
-suspend fun renameProfile(input: String): String = profile().use { source ->
-    source.load()
-    source.mutations.rename(input)
+suspend fun renameProfile(input: String): Profile = profile().use { source ->
+    val mapped = Mapped(source, ::Profile)
+    mapped.load()
+    val rename = mapped.mutations.rename.mapOutput(::Profile)
+    rename(input)
 }

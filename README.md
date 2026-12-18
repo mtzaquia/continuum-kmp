@@ -2,7 +2,7 @@
 
 Continuum shares a current snapshot between readers. A bucket can read local storage, refresh from a service, page through results and apply typed edits. Observers stay subscribed across load failures and resets.
 
-This Kotlin port tracks [Continuum](https://github.com/mtzaquia/continuum). The implementation and tests live in `commonMain` and `commonTest`. Gradle targets Android, the JVM and Kotlin/Native for ARM64 iOS devices and simulators. Swift export and Swift packages are outside this project's current scope.
+This Kotlin port tracks [Continuum](https://github.com/mtzaquia/continuum). The bucket logic and tests live in `commonMain` and `commonTest`. A small platform-specific weak reference lets the bucket release unused mapped views. Gradle targets Android, the JVM and Kotlin/Native for ARM64 iOS devices and simulators. Swift export and Swift packages are outside this project's current scope.
 
 The [compatibility review](docs/parity.md) identifies the exact Swift revision, maps each Swift suite to the Kotlin tests and explains the differences in observation, lifetime and diagnostics.
 
@@ -308,6 +308,34 @@ check(counter.value.get() == 2)
 `updateValue` preserves an available nullable result. Use `update` to return `Availability.Unavailable` for explicit removal. `noChange<Unit>()` completes without editing. Call operations with a `Unit` input using empty parentheses. Only `RemoteMutationScope` provides endpoint callbacks.
 
 Operations on one bucket run in order, including the refresh after a successful endpoint. Failures before confirmation throw and roll back any owned edit and completed optimistic write. Reset revokes older work, while an endpoint already in progress can still return its output. A failed reset restores the committed value, error, freshness and cursor.
+
+## Map a bucket to a domain model
+
+Use [Mapped](src/commonMain/kotlin/Mapped.kt) when the same bucket should expose a different snapshot type. For example, an app can display cards while the repository stores posts. The `editable` bucket above already owns loading, paging and edits.
+
+```kotlin
+data class Card(val id: Int, val label: String)
+fun Post.card() = Card(id, title)
+
+val cards = Mapped(editable) { posts ->
+    IdentifiedList(posts.map(Post::card), Card::id)
+}
+cards.load()
+val card: Availability<Card> = cards[7]
+if (cards.pagination.hasNextPage) cards.loadNext()
+
+data class Draft(val label: String)
+val createCard = cards.mutations.create
+    .mapInput(Draft::label)
+    .mapOutput(Post::card)
+val created: Card = createCard(Draft("New post"))
+```
+
+The first reader converts the available snapshot synchronously. Reads and collectors share the result. A new value invalidates it even when equal. A failed refresh keeps it and updates the error. An available `null` reaches the transform, while an unavailable snapshot skips it. After a successful page append the transform receives the whole merged collection. Keep the transform pure, thread-safe and nonthrowing. Use a composition for additional inputs or a conversion that can fail.
+
+The mapped view exposes the original mutations. `mapInput` converts arguments before queuing and `mapOutput` converts only successful endpoint results, independently of the snapshot. Both adapters also work directly on a bucket's mutations.
+
+Map before narrowing to `Source`. For a partition, `Mapped(buckets) { ... }` creates one view per accessed key. Resetting a view resets its original bucket for everyone. Only the original bucket needs closing. A composition containing both views shares one load.
 
 ## Derived values and relationships
 

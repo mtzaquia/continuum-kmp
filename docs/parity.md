@@ -1,6 +1,6 @@
 # Kotlin compatibility with Continuum
 
-The current reference is [Swift 3.0.0-beta.6](https://github.com/mtzaquia/continuum/tree/v3.0.0-beta.6) at [96bc702](https://github.com/mtzaquia/continuum/commit/96bc70235a40c0dc27d7fea99058f8c0dfd52842). The original review covered the public API, implementation, consumer guides and all 11 test suites in [3.0.0-beta.3](https://github.com/mtzaquia/continuum/tree/v3.0.0-beta.3).
+The current reference is [Swift `main` at 8ccb1cc](https://github.com/mtzaquia/continuum/commit/8ccb1cc3123d01c957ede26da25a733b28b53189), one commit after [3.0.0-beta.6](https://github.com/mtzaquia/continuum/tree/v3.0.0-beta.6). The original review covered the public API, implementation, consumer guides and all 11 test suites in [3.0.0-beta.3](https://github.com/mtzaquia/continuum/tree/v3.0.0-beta.3).
 
 ## Changes since beta.3
 
@@ -17,6 +17,7 @@ The current reference is [Swift 3.0.0-beta.6](https://github.com/mtzaquia/contin
 - [3f72cf6](https://github.com/mtzaquia/continuum/commit/3f72cf66c91ee5bdeefd0485ac7e30ed56978c21) adds synchronous `RemoteLoading.markStale()`. [Stale mark tests](../src/commonTest/kotlin/StaleMarkTest.kt) cover silent per-key invalidation, overlapping fetches, cancellation, storage commits, reset, edits and retrying a failed refresh without repeating the endpoint.
 - [0df74d0](https://github.com/mtzaquia/continuum/commit/0df74d0f4b306a0c8dbca94cece97c65aeb66e3d) returns the declared output directly. [Mutation tests](../src/commonTest/kotlin/MutationTest.kt) verify that a failed confirmation write keeps the confirmed value or removal, protects it from older storage and validates on the next automatic load. [Pagination tests](../src/commonTest/kotlin/PaginationTest.kt) verify that a page can repair storage while the first page stays stale.
 - [96bc702](https://github.com/mtzaquia/continuum/commit/96bc70235a40c0dc27d7fea99058f8c0dfd52842) expands diagnostics. Kotlin uses delegated properties (`val rename by scope.updateItem(...)`) for mutation names. Ordinary assignments use `mutate`. Optional events correlate composition loads, lookups and retries. Both builds report failed confirmation and rollback writes without bucket names or error messages.
+- [8ccb1cc](https://github.com/mtzaquia/continuum/commit/8ccb1cc3123d01c957ede26da25a733b28b53189) adds [mapped buckets and partitions](../README.md#map-a-bucket-to-a-domain-model), plus `mapInput` and `mapOutput` on bound mutations. Kotlin runs the conversion on the first reader's thread. Each published value shares a lazy result across readers of the same view. Queued updates can retain earlier conversions until slow collectors advance.
 
 ## Coverage by contract
 
@@ -25,7 +26,8 @@ The counts below refer to Swift test declarations. Kotlin groups related cases a
 | Swift suite | Count | Kotlin evidence |
 | --- | ---: | --- |
 | BucketTests | 80 | [Bucket](../src/commonTest/kotlin/BucketTest.kt), [Observation](../src/commonTest/kotlin/ObservationTest.kt) and [Partitioned](../src/commonTest/kotlin/PartitionedTest.kt) cover replay, recovery, nullable values, explicit reset and per-key identity. Loading, edits and paging also use the focused suites below. |
-| BucketTypeTests | 25 | [Collection parity](../src/commonTest/kotlin/CollectionParityTest.kt) checks duplicate handling, position versus key, reindexing and replacement. [Consumer compilation](../tests/api) checks all six capabilities on direct buckets and keyed partitions. |
+| BucketTypeTests | 27 | [Collection parity](../src/commonTest/kotlin/CollectionParityTest.kt) checks duplicate handling, position versus key, reindexing and replacement. [Consumer compilation](../tests/api) checks all six capabilities on direct buckets, keyed partitions and their mapped views. |
+| MappedTests | 10 | [Mapped views](../src/commonTest/kotlin/MappedTest.kt) cover caching, nullable values, concurrent readers, paging, refresh failure, reset, composition and rollback. [Mutation adapters](../src/commonTest/kotlin/RemoteMutationTest.kt) cover queueing and saved operations. [JVM lifetime checks](../tests/api/Lifetime.kt) verify release after reset or discarding a view. |
 | LocalSourceTests | 34 | [Bucket](../src/commonTest/kotlin/BucketTest.kt), [Source ordering](../src/commonTest/kotlin/SourceOrderingTest.kt) and [Observation](../src/commonTest/kotlin/ObservationTest.kt) check canonical storage results, equal instances, explicit reads, invalidation and write consistency. |
 | FreshnessTests | 32 | [Load parity](../src/commonTest/kotlin/LoadParityTest.kt) and [Pagination](../src/commonTest/kotlin/PaginationTest.kt) use a controllable clock for unvalidated, fresh, expired and unlimited snapshots. Full commits renew validation. Edits and pages preserve it. |
 | MutationTests | 20 | [Mutation](../src/commonTest/kotlin/MutationTest.kt) and [Reconciliation](../src/commonTest/kotlin/ReconciliationTest.kt) cover typed confirmations, acknowledgment, server replacements, rollback, persistence failure and retry before page merge. |

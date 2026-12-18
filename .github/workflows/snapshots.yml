@@ -49,7 +49,7 @@ jobs:
         if: endsWith(env.VERSION, '-SNAPSHOT')
         run: |
           ./gradlew publish
-          ./gradlew -p tests/consumer -PcontinuumVersion="$VERSION" :network:run :app:assembleDebug
+          ./gradlew -p tests/consumer -PcontinuumVersion="$VERSION" :network:run :app:testDebugUnitTest :app:assembleDebug
 
       - name: Publish only snapshot artifacts and Maven metadata
         if: endsWith(env.VERSION, '-SNAPSHOT')

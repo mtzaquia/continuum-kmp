@@ -311,7 +311,43 @@ Operations on one bucket run in order, including the refresh after a successful 
 
 ## Map a bucket to a domain model
 
-Use [Mapped](src/commonMain/kotlin/Mapped.kt) when the same bucket should expose a different snapshot type. For example, an app can display cards while the repository stores posts. The `editable` bucket above already owns loading, paging and edits.
+The [shared module](tests/consumer/network/src/main/kotlin/Network.kt) owns `Repository.profile`, its loading and rename endpoints, and the `ProfileDTO` type. The [app](tests/consumer/app/src/main/kotlin/Screen.kt) keeps one [mapped view](src/commonMain/kotlin/Mapped.kt) and one adapted operation for the lifetime of the editor.
+
+```kotlin
+data class Profile(val name: String)
+data class Rename(val name: String)
+
+private fun ProfileDTO.toProfile() = Profile(name)
+
+class ProfileEditor(repository: Repository) {
+    private val mapped = Mapped(repository.profile, ProfileDTO::toProfile)
+    val profile: Source<Profile> get() = mapped
+    val rename: Mutation<Rename, Profile> = mapped.mutations.rename
+        .mapInput(Rename::name)
+        .mapOutput(ProfileDTO::toProfile)
+}
+```
+
+Create the editor once with the shared repository. The screen only needs the domain types.
+
+```kotlin
+val editor = ProfileEditor(repository)
+editor.profile.load()
+val saved = editor.rename(Rename("Sam"))
+check(editor.profile.value.get() == saved)
+```
+
+The example endpoint confirms the new name. An edit through `repository.profile.mutations.rename` also reaches the editor. Resetting the bucket clears the view and leaves the saved operation usable. The repository owns `close()`.
+
+- The first reader converts an available snapshot synchronously. Reads and collectors share the result. An available `null` reaches the transform. An unavailable snapshot skips it. Keep the transform pure, thread-safe and nonthrowing. Use a composition for additional inputs or a conversion that can fail.
+- A failed refresh keeps the cached result and updates the error. A replacement invalidates the cache even when equal. If storage returns an equal but distinct instance after an optimistic edit, the next read uses the stored instance. Existing collectors receive no duplicate update.
+- The mapped view exposes the original mutations. `mapInput` converts arguments before queuing. `mapOutput` converts successful results independently of the snapshot. An endpoint can return a different value from the one in storage. Both adapters also work directly on a bucket's mutations.
+
+### Map partitions and pages
+
+Map the concrete bucket or partition before narrowing to `Source`. For a repository with a `profiles` partition, keep `val profiles = Mapped(repository.profiles, ProfileDTO::toProfile)` to share one lazy view per accessed key. Resetting `profiles[id]` resets that key's original bucket and releases its cached result independently of the other keys.
+
+The `editable` feed above already owns loading, paging and edits. After each successful append the next read converts the whole merged collection. A failed page preserves the cached collection and cursor for retry.
 
 ```kotlin
 data class Card(val id: Int, val label: String)
@@ -323,19 +359,7 @@ val cards = Mapped(editable) { posts ->
 cards.load()
 val card: Availability<Card> = cards[7]
 if (cards.pagination.hasNextPage) cards.loadNext()
-
-data class Draft(val label: String)
-val createCard = cards.mutations.create
-    .mapInput(Draft::label)
-    .mapOutput(Post::card)
-val created: Card = createCard(Draft("New post"))
 ```
-
-The first reader converts the available snapshot synchronously. Reads and collectors share the result. A new value invalidates it even when equal. If storage returns an equal but distinct instance after an optimistic edit, the next read uses the stored instance. Existing collectors receive no duplicate update. A failed refresh keeps it and updates the error. An available `null` reaches the transform, while an unavailable snapshot skips it. After a successful page append the transform receives the whole merged collection. Keep the transform pure, thread-safe and nonthrowing. Use a composition for additional inputs or a conversion that can fail.
-
-The mapped view exposes the original mutations. `mapInput` converts arguments before queuing and `mapOutput` converts only successful endpoint results, independently of the snapshot. Both adapters also work directly on a bucket's mutations.
-
-Map before narrowing to `Source`. For a partition, `Mapped(buckets) { ... }` creates one view per accessed key. Resetting a view resets its original bucket for everyone. Only the original bucket needs closing. A composition containing both views shares one load.
 
 ## Derived values and relationships
 
@@ -354,7 +378,7 @@ summary.close()
 
 Required inputs must be available before the transform runs. Use `source.optional()` to supply null when absent and `Input(source, loads = false)` for observation only. For more than three inputs, group two with `a.combine(b)`. Either side can change while the other retains its latest value.
 
-A load visits each shared source once per graph. Source and transform errors are grouped in `CompositionError` or mapped with `mapFailures`. Built-in buckets and compositions receive the requested policy. A custom `Source` receives plain `load()` for every policy, even `CompositionLoadPolicy.Local`. To handle the policy explicitly, pass a `StateFlow<Update<T>>` and a callback.
+A load visits each shared source once per graph. A mapped view forwards the selected policy and shares a load with the original bucket when both are inputs. Source and transform errors are grouped in `CompositionError` or mapped with `mapFailures`. Built-in buckets and compositions receive the requested policy. A custom `Source` receives plain `load()` for every policy, even `CompositionLoadPolicy.Local`. To handle the policy explicitly, pass a `StateFlow<Update<T>>` and a callback.
 
 ```kotlin
 val input = Input(id = repository, update = repository.snapshots) { policy ->
@@ -372,7 +396,7 @@ val rows = Composition(resolved) { pair ->
 rows.load()
 ```
 
-[Relationships](src/commonMain/kotlin/Relationships.kt) share a lookup per distinct ID. A pending replacement keeps the last complete pair. Loading again retries failed lookups. A full remote refresh, including one triggered by a `remote` mutation, invalidates the cache even when the root compares equal.
+[Relationships](src/commonMain/kotlin/Relationships.kt) share a lookup per distinct ID. For a mapped collection, `Input(cards).resolving(scope, Card::id) { id -> api.comments(id) }` looks up IDs on the converted cards. Refreshing or resetting the original feed also updates this input. A pending replacement keeps the last complete pair. Loading again retries failed lookups. A full remote refresh, including one triggered by a `remote` mutation, invalidates the cache even when the root compares equal.
 
 Close compositions when observation ends. Close a bucket to stop its background loads and invalidation collector. Reset keeps subscriptions alive. Cancel the supplied relationship scope when its owner ends. Treat snapshots as immutable and make callbacks safe for concurrent callers. Shared fetches run on `Dispatchers.Default`.
 
@@ -392,7 +416,7 @@ To verify the publication, build a file-based Maven repository in `build/repo`, 
 
 ```sh
 ./gradlew publish
-./gradlew -p tests/consumer -PcontinuumVersion=0.0.3-SNAPSHOT :network:run :app:assembleDebug
+./gradlew -p tests/consumer -PcontinuumVersion=0.0.3-SNAPSHOT :network:run :app:testDebugUnitTest :app:assembleDebug
 ```
 
 Pass `-PcontinuumRepo=<url>` to the second command to test a hosted repository. Use `./gradlew publishToMavenLocal` to install the modules for projects using `mavenLocal()`.

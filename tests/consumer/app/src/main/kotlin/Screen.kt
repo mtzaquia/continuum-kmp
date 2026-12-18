@@ -1,17 +1,18 @@
 package sample.app
 
 import com.mtzaquia.continuum.*
-import sample.Profile
-import sample.profile
+import sample.ProfileDTO
+import sample.Repository
 
-suspend fun displayName(): String = profile().use { name ->
-    name.load()
-    name.value.getOrElse { "Guest" }
-}
+data class Profile(val name: String)
+data class Rename(val name: String)
 
-suspend fun renameProfile(input: String): Profile = profile().use { source ->
-    val mapped = Mapped(source, ::Profile)
-    mapped.load()
-    val rename = mapped.mutations.rename.mapOutput(::Profile)
-    rename(input)
+private fun ProfileDTO.toProfile() = Profile(name)
+
+class ProfileEditor(repository: Repository) {
+    private val mapped = Mapped(repository.profile, ProfileDTO::toProfile)
+    val profile: Source<Profile> get() = mapped
+    val rename: Mutation<Rename, Profile> = mapped.mutations.rename
+        .mapInput(Rename::name)
+        .mapOutput(ProfileDTO::toProfile)
 }

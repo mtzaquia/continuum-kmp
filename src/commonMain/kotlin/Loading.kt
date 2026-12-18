@@ -174,7 +174,7 @@ internal class Loading<T>(private val state: BucketState<T>) {
         // A source can cancel its own request while the shared load is still active.
         if (error is CancellationException) return
         val old = state.published
-        state.publish(old.copy(update = old.update.copy(error = error), localError = local))
+        state.publish(old.copy(update = old.update.copy(error = error), localError = local), keepValue = true)
     }
 
     private suspend fun publishRead(read: Read, result: Result<Availability<T>>) {

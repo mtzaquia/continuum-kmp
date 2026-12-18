@@ -20,6 +20,10 @@ private suspend fun invalid() {
     val text = LocalSource.memory("text")
     val indexed = Bucket(LocalSource.memory(IdentifiedList(listOf(1)) { it }))
 
+    val narrowed: Source<Int> = local
+    Mapped(narrowed) { it } // reject
+    Mapped(local) { it }.close() // reject
+    Mapped(mutable) { it.toString() }.mutations("edit") // reject
     val localLoader: LocalLoading = local
     localLoader.markStale() // reject
     local.markStale() // reject

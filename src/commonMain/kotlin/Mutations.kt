@@ -222,7 +222,8 @@ internal class Mutations<T>(private val state: BucketState<T>, private val loads
                         committed?.let {
                             val current = state.published
                             lane.rollback = lane.rollback?.copy(stored = prior)
-                            state.publish(current.copy(update = current.update.copy(value = it), unsaved = false))
+                            val saved = current.copy(update = current.update.copy(value = it), unsaved = false)
+                            state.publish(saved, keepValue = it === value)
                         }
                         state.finishCommit()
                     }

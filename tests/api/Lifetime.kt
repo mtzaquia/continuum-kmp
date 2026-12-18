@@ -35,7 +35,18 @@ private fun exerciseBinding(): WeakReference<Source<Int>> {
     Reference.reachabilityFence(replace)
     return owner
 }
+private fun discardedView(original: LocalBucket<Int>): WeakReference<Payload> =
+    WeakReference(Mapped(original, ::Payload).value.get())
+
 fun main() {
+    val original = Bucket(LocalSource.memory(1))
+    expectReleased(discardedView(original))
+    val mapped = Mapped(original, ::Payload)
+    val result = WeakReference(mapped.value.get())
+    runBlocking { original.reset() }
+    expectReleased(result)
+    Reference.reachabilityFence(mapped)
+    println("Mapped result released on reset without another read")
     expectReleased(exerciseBinding())
     println("Saved mutation retains its bucket until released")
     val (bucket, seed) = seeded()

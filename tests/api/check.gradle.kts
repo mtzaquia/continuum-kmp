@@ -16,7 +16,9 @@ fun capabilityMatrix() = buildString {
                 val concrete = if (op == "String") "Mutable${kind}Bucket<$type, Mutation<String, Unit>>"
                     else "${kind}Bucket<$type>"
                 appendLine("private suspend fun check$index$kind$op(direct: $bucket, byKey: Partitioned<Int, $bucket>, owner: $concrete, parts: Partitioned<Int, $concrete>) {")
-                for (receiver in listOf("owner", "parts[1]")) {
+                appendLine("    val mapped = Mapped(owner) { it }")
+                appendLine("    val mappedParts = Mapped(parts) { it }")
+                for (receiver in listOf("owner", "parts[1]", "mapped", "mappedParts[1]")) {
                     fun accepts(capability: String, allowed: Boolean) {
                         appendLine("    accept$capability($receiver)" + if (allowed) "" else " // reject")
                     }
@@ -29,7 +31,9 @@ fun capabilityMatrix() = buildString {
                     appendLine("    $receiver.mutations(\"edit\")" + if (op == "String") "" else " // reject")
                     appendLine("    $receiver.mutations(0) // reject")
                 }
-                for (receiver in listOf("direct", "byKey[1]")) {
+                appendLine("    val view = Mapped(direct) { it }")
+                appendLine("    val views = Mapped(byKey) { it }")
+                for (receiver in listOf("direct", "byKey[1]", "mapped", "mappedParts[1]", "view", "views[1]")) {
                     fun call(expression: String, allowed: Boolean) {
                         appendLine("    $receiver$expression" + if (allowed) "" else " // reject")
                     }

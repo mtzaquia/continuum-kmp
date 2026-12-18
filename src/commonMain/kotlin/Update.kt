@@ -95,48 +95,71 @@ internal data class Signal<out T>(
 
 // StateFlow normally discards an equal replacement entirely. Keep the committed
 // instance for reads and new collectors, and conflate only at the observer boundary.
-private class Frame<T>(val signal: Signal<T>)
+private class Frame<T>(val signal: Signal<T>, val cache: ValueCache = ValueCache())
+
+internal class SnapshotView<T>(
+    val snapshots: StateFlow<Update<T>>,
+    val signal: StateFlow<Signal<T>>,
+    val updates: Flow<Update<T>>,
+)
 
 @OptIn(kotlinx.coroutines.ExperimentalForInheritanceCoroutinesApi::class)
 private class Projection<T, V>(
     private val frames: StateFlow<Frame<T>>,
-    private val select: (Signal<T>) -> V,
+    private val select: (Frame<T>) -> V,
 ) : StateFlow<V> {
-    override val value get() = select(frames.value.signal)
+    override val value get() = select(frames.value)
     override val replayCache get() = listOf(value)
     override suspend fun collect(collector: FlowCollector<V>): Nothing {
-        frames.map { select(it.signal) }.distinctUntilChanged().collect(collector)
+        frames.map { select(it) }.distinctUntilChanged().collect(collector)
         error("StateFlow completed")
     }
 }
 
 internal class Publication<T>(initial: Update<T>) {
     private val frames = MutableStateFlow(Frame(Signal(initial)))
-    val snapshots: StateFlow<Update<T>> = Projection(frames) { it.update }
-    val signal: StateFlow<Signal<T>> = Projection(frames) { it }
-
     // Retain a backlog only while a subscriber is behind. Late collectors see one current outcome.
-    private val events = MutableSharedFlow<Signal<T>>(replay = 1, extraBufferCapacity = Int.MAX_VALUE)
-        .apply { tryEmit(signal.value) }
+    private val events = MutableSharedFlow<Frame<T>>(replay = 1, extraBufferCapacity = Int.MAX_VALUE)
+        .apply { tryEmit(frames.value) }
+    private val direct = view { it.signal }
+    val snapshots = direct.snapshots
+    val signal = direct.signal
+    val updates = direct.updates
 
     fun publish(update: Update<T>, reset: Boolean = false, refresh: Boolean = false,
-                errors: List<Throwable> = listOfNotNull(update.error)) {
-        val old = signal.value.revision
-        val revision = Revision(if (reset) old.reset + 1 else old.reset, if (refresh) old.refresh + 1 else old.refresh)
-        val next = Signal(update, revision, errors)
-        frames.value = Frame(next)
-        check(events.tryEmit(next))
+                errors: List<Throwable> = listOfNotNull(update.error), keepValue: Boolean = false) {
+        val old = frames.value
+        val prior = old.signal.revision
+        val revision = Revision(if (reset) prior.reset + 1 else prior.reset, if (refresh) prior.refresh + 1 else prior.refresh)
+        val frame = Frame(Signal(update, revision, errors), if (keepValue) old.cache else ValueCache())
+        if (!keepValue) old.cache.retire()
+        frames.value = frame
+        check(events.tryEmit(frame))
     }
 
-    val updates: Flow<Update<T>> = flow {
-        var previous: Signal<T>? = null
-        events.collect { next ->
-            val prior = previous
-            val cleared = prior != null && !prior.update.idle &&
-                (next.update.idle || prior.revision.reset != next.revision.reset)
-            if (cleared) emit(Update())
-            if (!next.update.idle && (cleared || prior?.update != next.update)) emit(next.update)
-            previous = next
+    fun <V> mapped(transform: (T) -> V): SnapshotView<V> {
+        val slot = Slot<V>()
+        return view { frame ->
+            val source = frame.signal
+            val value = frame.cache.map(slot, source.update.value, transform)
+            Signal(Update(value, source.update.error), source.revision, source.errors, source.idleInputs)
         }
     }
+
+    private fun <V> view(select: (Frame<T>) -> Signal<V>) = SnapshotView(
+        snapshots = Projection(frames) { select(it).update },
+        signal = Projection(frames, select),
+        updates = flow {
+            var previous: Signal<V>? = null
+            events.collect { frame ->
+                val next = select(frame)
+                val prior = previous
+                val cleared = prior != null && !prior.update.idle &&
+                    (next.update.idle || prior.revision.reset != next.revision.reset)
+                if (cleared) emit(Update())
+                if (!next.update.idle && (cleared || prior?.update != next.update)) emit(next.update)
+                previous = next
+            }
+        },
+    )
 }

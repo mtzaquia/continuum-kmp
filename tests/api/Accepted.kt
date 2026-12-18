@@ -30,6 +30,21 @@ private suspend fun <Feed> editFeed(feed: Feed)
     feed.mutations.clear()
 }
 
+private suspend fun mappedFeeds() {
+    val feeds = Partitioned { key: Int ->
+        val pages = RemoteSource.initial(
+            first = { Page(listOf(Post(key, "a")), key + 1) },
+            next = { Page(listOf(Post(it, "b"))) },
+        )
+        Bucket(pages) { updateValue { _, posts: List<Post> -> posts } }
+    }
+    val mapped = Mapped(feeds) { IdentifiedList(it, Post::id) }
+    val first: PaginatedSource<IdentifiedList<Int, Post>> = mapped[1]
+    val post: Availability<Post> = first[1]
+    mapped[1].mutations(listOf(Post(3, "edited")))
+    mapped[1].markStale()
+}
+
 private suspend fun consumer(scope: CoroutineScope) {
     val counter = Bucket(LocalSource.memory(0)) { updateValue { old, delta: Int -> old + delta } }
     counter.mutations(1)

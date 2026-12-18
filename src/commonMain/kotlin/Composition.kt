@@ -87,15 +87,17 @@ class Input<out T> internal constructor(
 fun <T> Input(source: Source<T>, loads: Boolean = true): Input<T> {
     val signal = when (source) {
         is Bucket<T, *> -> source.signal
+        is MappedBucket<T, *> -> source.signal
         is Composition<T> -> source.signal
         else -> null
     }
+    val owner = (source as? MappedBucket<*, *>)?.original ?: source
     return Input({ signal?.value ?: Signal(source.snapshots.value) }, signal ?: source.snapshots) { session ->
-        if (loads) session.visit(source) {
-            when (source) {
-                is Composition<T> -> source.load(session)
-                is Bucket<T, *> -> source.loadForComposition(session.policy)
-                else -> source.load()
+        if (loads) session.visit(owner) {
+            when (owner) {
+                is Composition<*> -> owner.load(session)
+                is Bucket<*, *> -> owner.loadForComposition(session.policy)
+                else -> owner.load()
             }
         }
     }

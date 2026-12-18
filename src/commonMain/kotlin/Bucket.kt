@@ -35,6 +35,7 @@ abstract class Bucket<T, R : LoadingKind> internal constructor(
     override val loading = state.loading.asStateFlow()
     internal val pageState = state.pagination.asStateFlow()
     internal val signal = state.publication.signal
+    internal fun <V> mapped(transform: (T) -> V) = state.publication.mapped(transform)
     internal suspend fun isCommitting() = state.gate.withLock { state.commit != null }
     internal var clock: TimeSource
         get() = state.clock
@@ -244,10 +245,10 @@ internal class BucketState<T>(
         }
     }
 
-    fun publish(next: Published<T>, reset: Boolean = false, refresh: Boolean = false) {
+    fun publish(next: Published<T>, reset: Boolean = false, refresh: Boolean = false, keepValue: Boolean = false) {
         published = next
         pagination.value = pagination.value.copy(hasNextPage = next.checkpoint?.next != null)
-        publication.publish(next.update, reset, refresh)
+        publication.publish(next.update, reset, refresh, keepValue = keepValue)
     }
 
     fun clear() = publish(Published(Update(), unsaved = published.unsaved), reset = true)

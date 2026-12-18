@@ -20,6 +20,74 @@ class RelationshipParityTest {
         try { block(owner) } finally { owner.cancel() }
     }
 
+    @Test fun mappedRelationshipUsesDomainIdsAndFollowsTheOriginalRefreshAndReset() = relationships { owner ->
+        data class Post(val authorId: Int)
+        var loads = 0
+        val base = Bucket(RemoteSource.snapshot { loads++; listOf("7", "7") })
+        val posts = Mapped(base) { records -> records.map { Post(it.toInt()) } }
+        val lookups = mutableListOf<Int>()
+        val authors = Input(posts).resolving(owner, Post::authorId) { id ->
+            lookups += id
+            lookups.size
+        }
+        Composition(base, authors) { records, pair ->
+            records.size to pair.related.getValue(pair.root.first().authorId)
+        }.use { rows ->
+            rows.load(CompositionLoadPolicy.Local)
+            assertFalse(rows.isLoaded)
+            assertEquals(0, loads)
+            rows.load(CompositionLoadPolicy.RemoteWhenAvailable)
+            assertEquals(1, loads)
+            assertEquals(2 to 1, rows.value.get())
+            base.load(LoadPolicy.Remote)
+            rows.snapshots.first { it.value == Available(2 to 2) }
+            assertEquals(listOf(7, 7), lookups)
+            base.reset()
+            rows.snapshots.first { it.idle }
+            assertFalse(posts.isLoaded)
+        }
+    }
+
+    @Test fun pendingLookupUsesStoredRecordAfterSilentOptimisticReplacement() = relationships { owner ->
+        data class Record(val id: Int)
+        class Post(val record: Record)
+        val optimistic = Record(7)
+        val stored = Record(7)
+        val writing = CompletableDeferred<Unit>()
+        val finishWrite = CompletableDeferred<Unit>()
+        val base = Bucket(LocalSource.read({ Available(emptyList<Record>()) }) {
+            writing.complete(Unit)
+            finishWrite.await()
+            Available(listOf(stored))
+        }) { updateValue { _, record: Record -> listOf(record) } }
+        val posts = Mapped(base) { it.map(::Post) }
+        posts.load()
+        val edit = launch { posts.mutations(optimistic) }
+        writing.await()
+        assertSame(optimistic, posts.value.get().single().record)
+
+        val resolving = CompletableDeferred<Unit>()
+        val finishLookup = CompletableDeferred<Unit>()
+        var calls = 0
+        val authors = posts.resolving(owner, { it.record.id }) { id ->
+            calls++
+            resolving.complete(Unit)
+            finishLookup.await()
+            "author $id"
+        }
+        Composition(authors) { it }.use { rows ->
+            resolving.await()
+            finishWrite.complete(Unit)
+            edit.join()
+            assertSame(stored, posts.value.get().single().record)
+            finishLookup.complete(Unit)
+            val pair = rows.snapshots.first { it.value.isAvailable }.value.get()
+            assertSame(stored, pair.root.single().record)
+            assertEquals("author 7", pair.related[7])
+            assertEquals(1, calls)
+        }
+    }
+
     @Test fun remoteMutationRefreshResolvesUnchangedRootIdsAgain() = bucketRelationships { owner ->
         val root = Bucket(RemoteSource.snapshot { listOf(1) }) { remote { _: Unit -> Unit } }.tested(::Mapped)
         var calls = 0

@@ -47,6 +47,15 @@ fun main() {
     expectReleased(result)
     Reference.reachabilityFence(mapped)
     println("Mapped result released on reset without another read")
+    val buckets = Partitioned { key: Int -> Bucket(LocalSource.memory(key)) }
+    val views = Mapped(buckets, ::Payload)
+    val first = WeakReference(views[1].value.get())
+    val second = WeakReference(views[2].value.get())
+    runBlocking { buckets[1].reset() }
+    expectReleased(first)
+    check(views[2].value.get() === second.get())
+    Reference.reachabilityFence(views)
+    println("Reset releases only the selected partition's mapped result")
     expectReleased(exerciseBinding())
     println("Saved mutation retains its bucket until released")
     for (identity in listOf(false, true)) checkLifetime(identity)

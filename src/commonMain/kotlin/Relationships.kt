@@ -75,7 +75,7 @@ private class Relationship<Item, Root : Collection<Item>, ID, Related>(
             val current = source.read()
             val old = root
             if (old == current && retry.isEmpty()) {
-                if (remaining == 0 && pending != null) publish()
+                if (remaining == 0 && pending != null) publish(current)
                 return
             }
             root = current
@@ -104,7 +104,7 @@ private class Relationship<Item, Root : Collection<Item>, ID, Related>(
             }
             remaining = entries.values.count { it.result == null }
             if (remaining > 0 && pending == null) pending = CompletableDeferred()
-            publish()
+            publish(current)
             start
         }
         tasks.forEach { it.start() }
@@ -126,20 +126,20 @@ private class Relationship<Item, Root : Collection<Item>, ID, Related>(
                 else "lookup ${failure.status()} lookup=$attempt error=${failure::class.simpleName}"
             }
             ensureActive()
-            synchronized(lock) {
-                if (entries[key] === entry) {
-                    entry.result = result
-                    if (--remaining == 0) publish()
-                }
+            val complete = synchronized(lock) {
+                if (entries[key] !== entry) return@launch
+                entry.result = result
+                --remaining == 0
             }
+            // An equal stored edit can replace the mapped root without a second event.
+            // Reconcile against the latest records before completing the waiting load.
+            if (complete) observe()
         }
         return entry
     }
 
     // Only complete pairs become visible. An obsolete lookup may never replace a newer root.
-    private fun publish() {
-        val current = root ?: return
-        if (current != source.read()) return
+    private fun publish(current: Signal<Root>) {
         val old = output.value
         var value = old.update.value
         var revision = old.revision

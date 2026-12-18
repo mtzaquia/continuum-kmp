@@ -16,6 +16,44 @@ class RemoteMutationTest {
         val clear = scope.update<Unit> { _, _ -> Unavailable }
     }
 
+    @Test fun savedAdaptersConvertUnitAndKeepTheirOwnerAcrossReset() = scenario {
+        val bucket = Bucket(RemoteSource.snapshot { 1 }) {
+            remote { input: Int -> assertEquals(42, input) }
+        }
+        val submit = bucket.mutations.mapInput { _: Unit -> 42 }.mapOutput { "Done" }
+        bucket.reset()
+        assertEquals("Done", submit())
+        assertEquals(1, bucket.value.get())
+    }
+
+    @Test fun adaptersRunOutsideTheQueueAndSkipFailedOutputs() = scenario {
+        val started = CompletableDeferred<Unit>()
+        val finish = CompletableDeferred<Unit>()
+        val bucket = Bucket(RemoteSource.snapshot { 1 }) {
+            remote { input: Int ->
+                if (input == 1) { started.complete(Unit); finish.await() }
+                check(input != 2)
+                input
+            }
+        }
+        val first = async { bucket.mutations(1) }
+        started.await()
+        val inputs = mutableListOf<String>()
+        val outputs = mutableListOf<Int>()
+        val submit = bucket.mutations
+            .mapInput { input: String -> inputs += input; input.length }
+            .mapOutput { output -> outputs += output; output.toString() }
+        val queued = async(start = CoroutineStart.UNDISPATCHED) { runCatching { submit("ab") } }
+        assertEquals(listOf("ab"), inputs)
+        assertFalse(queued.isCompleted)
+        finish.complete(Unit)
+        first.await()
+        assertIs<IllegalStateException>(queued.await().exceptionOrNull())
+        assertTrue(outputs.isEmpty())
+        assertEquals("3", submit("abc"))
+        assertEquals(listOf(3), outputs)
+    }
+
     @Test fun savedOperationsRemainBoundAcrossResetAndIndependentAcrossKeys() = scenario {
         val feeds = Partitioned { key: String ->
             val posts = IdentifiedList(listOf(Post(1, key)), Post::id)

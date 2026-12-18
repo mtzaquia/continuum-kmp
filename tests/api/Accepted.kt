@@ -24,6 +24,8 @@ private suspend fun <Feed> editFeed(feed: Feed)
     if (feed.pagination.hasNextPage) feed.loadNext()
     val create: Mutation<String, Post> = feed.mutations.create
     val created: Post = create("hello")
+    val submit: Mutation<Rename, Int> = create.mapInput(Rename::title).mapOutput(Post::id)
+    val id: Int = submit(Rename(7, "hello"))
     val result: Int = feed.mutations.rename(Rename(7, "edited"))
     feed.mutations.clear()
 }

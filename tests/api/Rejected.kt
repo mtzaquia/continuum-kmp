@@ -104,6 +104,8 @@ private suspend fun invalid() {
     Bucket(RemoteSource.snapshot { 1 }) { updateValue<Int, Int>({ _, v -> v }) { MutationConfirmation.updated("wrong", returning = 1) } } // reject
     val wrongResult: Int = mutable.mutations(1) // reject
     mutable.mutations() // reject
+    mutable.mutations.mapInput { _: String -> "wrong" } // reject
+    mutable.mutations.mapOutput { _: Int -> true } // reject
     RemoteSource.initial<Int, String>(first = { Page(1, 2) }, next = { Page(1, null) }) // reject
     mutable.reset("key") // reject
     local.loadForComposition(CompositionLoadPolicy.Local) // reject

@@ -10,6 +10,14 @@ class Mutation<in I, out O> internal constructor(
 ) {
     suspend operator fun invoke(input: I): O = run(name, input)
 
+    /** Convert the argument before submitting to the original bucket's queue. */
+    fun <NewInput> mapInput(transform: (NewInput) -> I): Mutation<NewInput, O> =
+        Mutation(name) { label, input -> run(label, transform(input)) }
+
+    /** Convert a successful response independently of the stored snapshot. */
+    fun <NewOutput> mapOutput(transform: (O) -> NewOutput): Mutation<I, NewOutput> =
+        Mutation(name) { label, input -> transform(run(label, input)) }
+
     /** Declare a property with `by` to use its name in optional diagnostics. */
     operator fun provideDelegate(thisRef: Any?, property: KProperty<*>): ReadOnlyProperty<Any?, Mutation<I, O>> {
         val bound = if (DIAGNOSTICS) Mutation(property.name.escapedName(), run) else this

@@ -167,6 +167,38 @@ class BucketTest {
         events.subscriptionCount.first { it == 0 }
     }
 
+    @Test fun customStoreInvalidationRestoresAfterFailureAndAcceptsAnotherEvent() = bucketScenario {
+        val events = MutableSharedFlow<Unit>()
+        val firstReset = CompletableDeferred<Unit>()
+        var resets = 0
+        val local = LocalSource.read({ Available(7) }, invalidations = events) { request ->
+            check(request == LocalWrite.Reset)
+            if (++resets == 1) {
+                firstReset.await()
+                error("Reset rejected")
+            }
+            Unavailable // Retain the stored value for the next local read.
+        }
+        Bucket(local).use { owner ->
+            val bucket = owner.tested(::Mapped)
+            bucket.load()
+            val updates = bucket.updates.take(5).produceIn(this)
+            assertEquals(Available(7), updates.receive().value)
+
+            events.emit(Unit)
+            assertTrue(updates.receive().idle)
+            firstReset.complete(Unit)
+            assertEquals(Available(7), updates.receive().value)
+
+            events.emit(Unit)
+            assertTrue(updates.receive().idle)
+            bucket.load(LoadPolicy.Local)
+            assertEquals(Available(7), updates.receive().value)
+            assertEquals(2, resets)
+        }
+        events.subscriptionCount.first { it == 0 }
+    }
+
     @Test fun invalidCommitFailsTheLoad() = bucketScenario {
         val bucket = Bucket(
             remote = RemoteSource.snapshot { 1 },

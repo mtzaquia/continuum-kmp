@@ -2,6 +2,7 @@ package consumer
 
 import com.mtzaquia.continuum.*
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 
 private data class Post(val id: Int, val title: String)
@@ -34,6 +35,18 @@ private suspend fun <Feed> editFeed(feed: Feed)
     val id: Int = submit(Rename(7, "hello"))
     val result: Int = feed.rename(Rename(7, "edited"))
     feed.clear()
+}
+
+private fun customStores(
+    events: Flow<Unit>,
+    read: suspend () -> Availability<List<Post>>,
+    write: suspend (LocalWrite<List<Post>>) -> Availability<List<Post>>,
+    writePage: suspend (PaginatedLocalWrite<List<Post>>) -> Availability<List<Post>>,
+) {
+    LocalSource.read(read, write)
+    LocalSource.read(read, invalidations = events, write = write)
+    PaginatedLocalSource.read(read, writePage)
+    PaginatedLocalSource.read(read, invalidations = events, write = writePage)
 }
 
 private suspend fun mappedFeeds() {

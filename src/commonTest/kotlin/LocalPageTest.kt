@@ -111,6 +111,9 @@ class LocalPageTest {
             events.emit(Unit)
             bucket.snapshots.first { it.idle }
             assertFalse(bucket.pagination.hasNextPage)
+            bucket.load()
+            assertEquals(Feed("first", listOf(1)), bucket.value.get())
+            assertTrue(bucket.pagination.hasNextPage)
         }
     }
 

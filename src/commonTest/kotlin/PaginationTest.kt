@@ -10,6 +10,48 @@ import kotlin.time.TestTimeSource
 class PaginationTest {
     private data class Message(val id: Int, val text: String)
 
+    @Test fun customPageStoreInvalidationDropsRowsAndRestartsRemotePaging() = bucketScenario {
+        val events = MutableSharedFlow<Unit>()
+        var disk: Availability<List<Int>> = Unavailable
+        var resets = 0
+        val local = PaginatedLocalSource.read({ disk }, invalidations = events) { request ->
+            disk = when (request) {
+                is PaginatedLocalWrite.InitialPage -> Available(request.value)
+                is PaginatedLocalWrite.NextPage -> Available(disk.get() + request.value)
+                is PaginatedLocalWrite.Replace -> error("Unexpected replacement")
+                PaginatedLocalWrite.Reset -> {
+                    resets++
+                    Unavailable
+                }
+            }
+            disk
+        }
+        val remote = RemoteSource.initial(
+            first = { Page(listOf(1), 2) },
+            next = { Page(listOf(it), it + 1) },
+        )
+        Bucket(remote, local).use { owner ->
+            val bucket = owner.tested(::Mapped)
+            bucket.load()
+            bucket.loadNext()
+            val updates = bucket.updates.take(2).produceIn(this)
+            assertEquals(Available(listOf(1, 2)), updates.receive().value)
+            assertTrue(bucket.pagination.hasNextPage)
+
+            events.emit(Unit)
+            assertTrue(updates.receive().idle)
+            assertFalse(bucket.pagination.hasNextPage)
+            bucket.load(LoadPolicy.Local)
+            assertEquals(1, resets)
+            assertEquals(Unavailable, disk)
+            assertFalse(bucket.isLoaded)
+
+            bucket.load()
+            assertEquals(listOf(1), bucket.value.get())
+            assertTrue(bucket.pagination.hasNextPage)
+        }
+    }
+
     @Test fun nullItemIsDifferentFromMissingId() = bucketScenario {
         val seed = IdentifiedList(listOf(null, 2)) { it ?: -1 }
         val bucket = Bucket(LocalSource.memory(seed)) {

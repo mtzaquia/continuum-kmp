@@ -40,7 +40,14 @@ class LocalSource<T> internal constructor(
         fun <T> read(
             read: suspend () -> Availability<T>,
             write: suspend (LocalWrite<T>) -> Availability<T>,
-        ): LocalSource<T> = LocalSource(store = Store(read) { request ->
+        ): LocalSource<T> = read(read, null, write)
+
+        /** Each event resets the bucket and sends [LocalWrite.Reset] to the store. */
+        fun <T> read(
+            read: suspend () -> Availability<T>,
+            invalidations: Flow<*>?,
+            write: suspend (LocalWrite<T>) -> Availability<T>,
+        ): LocalSource<T> = LocalSource(invalidations = invalidations, store = Store(read) { request ->
             when (request) {
                 is PaginatedLocalWrite.Replace -> write(LocalWrite.Replace(request.value))
                 PaginatedLocalWrite.Reset -> write(LocalWrite.Reset)
@@ -56,7 +63,14 @@ class PaginatedLocalSource<T> private constructor(internal val local: LocalSourc
         fun <T> read(
             read: suspend () -> Availability<T>,
             write: suspend (PaginatedLocalWrite<T>) -> Availability<T>,
-        ) = PaginatedLocalSource(LocalSource(store = Store(read, write)))
+        ): PaginatedLocalSource<T> = read(read, null, write)
+
+        /** Each event resets the bucket and sends [PaginatedLocalWrite.Reset] to the store. */
+        fun <T> read(
+            read: suspend () -> Availability<T>,
+            invalidations: Flow<*>?,
+            write: suspend (PaginatedLocalWrite<T>) -> Availability<T>,
+        ) = PaginatedLocalSource(LocalSource(invalidations = invalidations, store = Store(read, write)))
 
         fun <T> memory(
             initial: Availability<T> = Availability.Unavailable,

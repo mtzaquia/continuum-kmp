@@ -3,12 +3,10 @@ import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 plugins {
     `maven-publish`
     kotlin("multiplatform") version "2.5.0"
+    kotlin("jvm") version "2.5.0" apply false
     //noinspection AndroidGradlePluginVersion
     id("com.android.kotlin.multiplatform.library") version "9.4.1"
 }
-
-group = "io.github.mtzaquia"
-version = "0.0.3-SNAPSHOT"
 
 publishing {
     repositories {

@@ -3,6 +3,11 @@ package com.mtzaquia.continuum
 import kotlin.properties.ReadOnlyProperty
 import kotlin.reflect.KProperty
 
+/** Generate direct calls for this class's mutations when the Continuum Gradle plugin is applied. */
+@Target(AnnotationTarget.CLASS)
+@Retention(AnnotationRetention.SOURCE)
+annotation class MutationSet
+
 /** A typed operation bound to one bucket and its mutation queue. */
 class Mutation<in I, out O> internal constructor(
     private val name: String = "mutate",

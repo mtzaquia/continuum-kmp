@@ -15,3 +15,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "continuum"
+include(":continuum-ksp", ":continuum-gradle-plugin")

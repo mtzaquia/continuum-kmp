@@ -1,0 +1,283 @@
+{
+  "formatVersion": "1.1",
+  "component": {
+    "group": "io.github.mtzaquia",
+    "module": "continuum",
+    "version": "0.0.3-SNAPSHOT",
+    "attributes": {
+      "org.gradle.status": "integration"
+    }
+  },
+  "createdBy": {
+    "gradle": {
+      "version": "9.8.1"
+    }
+  },
+  "variants": [
+    {
+      "name": "metadataApiElements",
+      "attributes": {
+        "org.gradle.category": "library",
+        "org.gradle.jvm.environment": "non-jvm",
+        "org.gradle.usage": "kotlin-metadata",
+        "org.jetbrains.kotlin.platform.type": "common"
+      },
+      "dependencies": [
+        {
+          "group": "org.jetbrains.kotlinx",
+          "module": "kotlinx-coroutines-core",
+          "version": {
+            "requires": "1.11.0"
+          }
+        },
+        {
+          "group": "org.jetbrains.kotlin",
+          "module": "kotlin-stdlib",
+          "version": {
+            "requires": "2.5.0"
+          }
+        },
+        {
+          "group": "org.jetbrains.kotlinx",
+          "module": "atomicfu",
+          "version": {
+            "requires": "0.33.0"
+          }
+        }
+      ],
+      "files": [
+        {
+          "name": "continuum-metadata-0.0.3-SNAPSHOT.jar",
+          "url": "continuum-0.0.3-SNAPSHOT.jar",
+          "size": 24519,
+          "sha512": "5e49402867beb5ef95be64bcf73fcbfd334d76279ddf97d7aa294d872d6e5fe87372815eea23838edf94239f15cf9f9d587f6b12313a2d7e0f8886b475ffe262",
+          "sha256": "7af0840f25ccc9356c0153d040317a30d4ec136d1e0bfeb3c07990452d4139db",
+          "sha1": "a233d9498e4bc534198c1241411483a3857514b8",
+          "md5": "1a44f5c2bafd0a01f60aeedb7d6ce616"
+        }
+      ]
+    },
+    {
+      "name": "metadataSourcesElements",
+      "attributes": {
+        "org.gradle.category": "documentation",
+        "org.gradle.dependency.bundling": "external",
+        "org.gradle.docstype": "sources",
+        "org.gradle.jvm.environment": "non-jvm",
+        "org.gradle.usage": "kotlin-runtime",
+        "org.jetbrains.kotlin.platform.type": "common"
+      },
+      "files": [
+        {
+          "name": "continuum-kotlin-0.0.3-SNAPSHOT-sources.jar",
+          "url": "continuum-0.0.3-SNAPSHOT-sources.jar",
+          "size": 29279,
+          "sha512": "15c1569e22f6b504c7563a178e01d37d5ea065f042916e9ddb83f0c4bef72055167d70b7e09c90e6fdccb9d6fc05979eb56c309bae5e12164bed077e5061b6fb",
+          "sha256": "35ae26043e979b0c29fb6da7deb4d8c15ae451ffe66710715bc6797ce67dcbe6",
+          "sha1": "9f02d707bcf379124051f5a7d6bb8a3b8c53b1c3",
+          "md5": "cbde16e3f881a332ff28d2d889782ec2"
+        }
+      ]
+    },
+    {
+      "name": "androidApiElements-published",
+      "attributes": {
+        "org.gradle.category": "library",
+        "org.gradle.jvm.environment": "android",
+        "org.gradle.libraryelements": "aar",
+        "org.gradle.usage": "java-api",
+        "org.jetbrains.kotlin.platform.type": "androidJvm"
+      },
+      "available-at": {
+        "url": "../../continuum-android/0.0.3-SNAPSHOT/continuum-android-0.0.3-SNAPSHOT.module",
+        "group": "io.github.mtzaquia",
+        "module": "continuum-android",
+        "version": "0.0.3-SNAPSHOT"
+      }
+    },
+    {
+      "name": "androidRuntimeElements-published",
+      "attributes": {
+        "org.gradle.category": "library",
+        "org.gradle.jvm.environment": "android",
+        "org.gradle.libraryelements": "aar",
+        "org.gradle.usage": "java-runtime",
+        "org.jetbrains.kotlin.platform.type": "androidJvm"
+      },
+      "available-at": {
+        "url": "../../continuum-android/0.0.3-SNAPSHOT/continuum-android-0.0.3-SNAPSHOT.module",
+        "group": "io.github.mtzaquia",
+        "module": "continuum-android",
+        "version": "0.0.3-SNAPSHOT"
+      }
+    },
+    {
+      "name": "androidSourcesElements-published",
+      "attributes": {
+        "org.gradle.category": "documentation",
+        "org.gradle.dependency.bundling": "external",
+        "org.gradle.docstype": "sources",
+        "org.gradle.jvm.environment": "android",
+        "org.gradle.libraryelements": "jar",
+        "org.gradle.usage": "java-runtime",
+        "org.jetbrains.kotlin.platform.type": "androidJvm"
+      },
+      "available-at": {
+        "url": "../../continuum-android/0.0.3-SNAPSHOT/continuum-android-0.0.3-SNAPSHOT.module",
+        "group": "io.github.mtzaquia",
+        "module": "continuum-android",
+        "version": "0.0.3-SNAPSHOT"
+      }
+    },
+    {
+      "name": "iosArm64ApiElements-published",
+      "attributes": {
+        "org.gradle.category": "library",
+        "org.gradle.jvm.environment": "non-jvm",
+        "org.gradle.usage": "kotlin-api",
+        "org.jetbrains.kotlin.native.target": "ios_arm64",
+        "org.jetbrains.kotlin.platform.type": "native"
+      },
+      "available-at": {
+        "url": "../../continuum-iosarm64/0.0.3-SNAPSHOT/continuum-iosarm64-0.0.3-SNAPSHOT.module",
+        "group": "io.github.mtzaquia",
+        "module": "continuum-iosarm64",
+        "version": "0.0.3-SNAPSHOT"
+      }
+    },
+    {
+      "name": "iosArm64SourcesElements-published",
+      "attributes": {
+        "org.gradle.category": "documentation",
+        "org.gradle.dependency.bundling": "external",
+        "org.gradle.docstype": "sources",
+        "org.gradle.jvm.environment": "non-jvm",
+        "org.gradle.usage": "kotlin-runtime",
+        "org.jetbrains.kotlin.native.target": "ios_arm64",
+        "org.jetbrains.kotlin.platform.type": "native"
+      },
+      "available-at": {
+        "url": "../../continuum-iosarm64/0.0.3-SNAPSHOT/continuum-iosarm64-0.0.3-SNAPSHOT.module",
+        "group": "io.github.mtzaquia",
+        "module": "continuum-iosarm64",
+        "version": "0.0.3-SNAPSHOT"
+      }
+    },
+    {
+      "name": "iosArm64MetadataElements-published",
+      "attributes": {
+        "org.gradle.category": "library",
+        "org.gradle.jvm.environment": "non-jvm",
+        "org.gradle.usage": "kotlin-metadata",
+        "org.jetbrains.kotlin.native.target": "ios_arm64",
+        "org.jetbrains.kotlin.platform.type": "native"
+      },
+      "available-at": {
+        "url": "../../continuum-iosarm64/0.0.3-SNAPSHOT/continuum-iosarm64-0.0.3-SNAPSHOT.module",
+        "group": "io.github.mtzaquia",
+        "module": "continuum-iosarm64",
+        "version": "0.0.3-SNAPSHOT"
+      }
+    },
+    {
+      "name": "iosSimulatorArm64ApiElements-published",
+      "attributes": {
+        "org.gradle.category": "library",
+        "org.gradle.jvm.environment": "non-jvm",
+        "org.gradle.usage": "kotlin-api",
+        "org.jetbrains.kotlin.native.target": "ios_simulator_arm64",
+        "org.jetbrains.kotlin.platform.type": "native"
+      },
+      "available-at": {
+        "url": "../../continuum-iossimulatorarm64/0.0.3-SNAPSHOT/continuum-iossimulatorarm64-0.0.3-SNAPSHOT.module",
+        "group": "io.github.mtzaquia",
+        "module": "continuum-iossimulatorarm64",
+        "version": "0.0.3-SNAPSHOT"
+      }
+    },
+    {
+      "name": "iosSimulatorArm64SourcesElements-published",
+      "attributes": {
+        "org.gradle.category": "documentation",
+        "org.gradle.dependency.bundling": "external",
+        "org.gradle.docstype": "sources",
+        "org.gradle.jvm.environment": "non-jvm",
+        "org.gradle.usage": "kotlin-runtime",
+        "org.jetbrains.kotlin.native.target": "ios_simulator_arm64",
+        "org.jetbrains.kotlin.platform.type": "native"
+      },
+      "available-at": {
+        "url": "../../continuum-iossimulatorarm64/0.0.3-SNAPSHOT/continuum-iossimulatorarm64-0.0.3-SNAPSHOT.module",
+        "group": "io.github.mtzaquia",
+        "module": "continuum-iossimulatorarm64",
+        "version": "0.0.3-SNAPSHOT"
+      }
+    },
+    {
+      "name": "iosSimulatorArm64MetadataElements-published",
+      "attributes": {
+        "org.gradle.category": "library",
+        "org.gradle.jvm.environment": "non-jvm",
+        "org.gradle.usage": "kotlin-metadata",
+        "org.jetbrains.kotlin.native.target": "ios_simulator_arm64",
+        "org.jetbrains.kotlin.platform.type": "native"
+      },
+      "available-at": {
+        "url": "../../continuum-iossimulatorarm64/0.0.3-SNAPSHOT/continuum-iossimulatorarm64-0.0.3-SNAPSHOT.module",
+        "group": "io.github.mtzaquia",
+        "module": "continuum-iossimulatorarm64",
+        "version": "0.0.3-SNAPSHOT"
+      }
+    },
+    {
+      "name": "jvmApiElements-published",
+      "attributes": {
+        "org.gradle.category": "library",
+        "org.gradle.jvm.environment": "standard-jvm",
+        "org.gradle.libraryelements": "jar",
+        "org.gradle.usage": "java-api",
+        "org.jetbrains.kotlin.platform.type": "jvm"
+      },
+      "available-at": {
+        "url": "../../continuum-jvm/0.0.3-SNAPSHOT/continuum-jvm-0.0.3-SNAPSHOT.module",
+        "group": "io.github.mtzaquia",
+        "module": "continuum-jvm",
+        "version": "0.0.3-SNAPSHOT"
+      }
+    },
+    {
+      "name": "jvmRuntimeElements-published",
+      "attributes": {
+        "org.gradle.category": "library",
+        "org.gradle.jvm.environment": "standard-jvm",
+        "org.gradle.libraryelements": "jar",
+        "org.gradle.usage": "java-runtime",
+        "org.jetbrains.kotlin.platform.type": "jvm"
+      },
+      "available-at": {
+        "url": "../../continuum-jvm/0.0.3-SNAPSHOT/continuum-jvm-0.0.3-SNAPSHOT.module",
+        "group": "io.github.mtzaquia",
+        "module": "continuum-jvm",
+        "version": "0.0.3-SNAPSHOT"
+      }
+    },
+    {
+      "name": "jvmSourcesElements-published",
+      "attributes": {
+        "org.gradle.category": "documentation",
+        "org.gradle.dependency.bundling": "external",
+        "org.gradle.docstype": "sources",
+        "org.gradle.jvm.environment": "standard-jvm",
+        "org.gradle.libraryelements": "jar",
+        "org.gradle.usage": "java-runtime",
+        "org.jetbrains.kotlin.platform.type": "jvm"
+      },
+      "available-at": {
+        "url": "../../continuum-jvm/0.0.3-SNAPSHOT/continuum-jvm-0.0.3-SNAPSHOT.module",
+        "group": "io.github.mtzaquia",
+        "module": "continuum-jvm",
+        "version": "0.0.3-SNAPSHOT"
+      }
+    }
+  ]
+}

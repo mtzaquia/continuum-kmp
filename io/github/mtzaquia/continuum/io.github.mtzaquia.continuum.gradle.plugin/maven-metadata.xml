@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<metadata>
+  <groupId>io.github.mtzaquia.continuum</groupId>
+  <artifactId>io.github.mtzaquia.continuum.gradle.plugin</artifactId>
+  <versioning>
+    <latest>0.0.3-SNAPSHOT</latest>
+    <versions>
+      <version>0.0.3-SNAPSHOT</version>
+    </versions>
+    <lastUpdated>20261218180558</lastUpdated>
+  </versioning>
+</metadata>

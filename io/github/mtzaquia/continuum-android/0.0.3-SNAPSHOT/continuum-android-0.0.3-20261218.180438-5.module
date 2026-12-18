@@ -1,0 +1,123 @@
+{
+  "formatVersion": "1.1",
+  "component": {
+    "url": "../../continuum/0.0.3-SNAPSHOT/continuum-0.0.3-SNAPSHOT.module",
+    "group": "io.github.mtzaquia",
+    "module": "continuum",
+    "version": "0.0.3-SNAPSHOT",
+    "attributes": {
+      "org.gradle.status": "integration"
+    }
+  },
+  "createdBy": {
+    "gradle": {
+      "version": "9.8.1"
+    }
+  },
+  "variants": [
+    {
+      "name": "androidApiElements-published",
+      "attributes": {
+        "org.gradle.category": "library",
+        "org.gradle.jvm.environment": "android",
+        "org.gradle.libraryelements": "aar",
+        "org.gradle.usage": "java-api",
+        "org.jetbrains.kotlin.platform.type": "androidJvm"
+      },
+      "dependencies": [
+        {
+          "group": "org.jetbrains.kotlinx",
+          "module": "kotlinx-coroutines-core",
+          "version": {
+            "requires": "1.11.0"
+          }
+        },
+        {
+          "group": "org.jetbrains.kotlin",
+          "module": "kotlin-stdlib",
+          "version": {
+            "requires": "2.5.0"
+          }
+        }
+      ],
+      "files": [
+        {
+          "name": "continuum.aar",
+          "url": "continuum-android-0.0.3-SNAPSHOT.aar",
+          "size": 395799,
+          "sha512": "9eed5d0b0ec12a4f3ea3e9956efcf29cfeac0c9355af023d4587f3c4b07c36cd254aa314f29434e386e2d19dfd149b8649464f39c301c5fc654f2e57904ad4c1",
+          "sha256": "0a13c6810f84f277c6a4c3da4f9eb4371ee9cba8f76f700a42f54a17b87cde27",
+          "sha1": "d565bf7708a07ff84603ac8e5ad9990c29b3f69a",
+          "md5": "e63a92ed414c18cfef6ce887a3b97c52"
+        }
+      ]
+    },
+    {
+      "name": "androidRuntimeElements-published",
+      "attributes": {
+        "org.gradle.category": "library",
+        "org.gradle.jvm.environment": "android",
+        "org.gradle.libraryelements": "aar",
+        "org.gradle.usage": "java-runtime",
+        "org.jetbrains.kotlin.platform.type": "androidJvm"
+      },
+      "dependencies": [
+        {
+          "group": "org.jetbrains.kotlinx",
+          "module": "kotlinx-coroutines-core",
+          "version": {
+            "requires": "1.11.0"
+          }
+        },
+        {
+          "group": "org.jetbrains.kotlin",
+          "module": "kotlin-stdlib",
+          "version": {
+            "requires": "2.5.0"
+          }
+        },
+        {
+          "group": "org.jetbrains.kotlinx",
+          "module": "atomicfu",
+          "version": {
+            "requires": "0.33.0"
+          }
+        }
+      ],
+      "files": [
+        {
+          "name": "continuum.aar",
+          "url": "continuum-android-0.0.3-SNAPSHOT.aar",
+          "size": 395799,
+          "sha512": "9eed5d0b0ec12a4f3ea3e9956efcf29cfeac0c9355af023d4587f3c4b07c36cd254aa314f29434e386e2d19dfd149b8649464f39c301c5fc654f2e57904ad4c1",
+          "sha256": "0a13c6810f84f277c6a4c3da4f9eb4371ee9cba8f76f700a42f54a17b87cde27",
+          "sha1": "d565bf7708a07ff84603ac8e5ad9990c29b3f69a",
+          "md5": "e63a92ed414c18cfef6ce887a3b97c52"
+        }
+      ]
+    },
+    {
+      "name": "androidSourcesElements-published",
+      "attributes": {
+        "org.gradle.category": "documentation",
+        "org.gradle.dependency.bundling": "external",
+        "org.gradle.docstype": "sources",
+        "org.gradle.jvm.environment": "android",
+        "org.gradle.libraryelements": "jar",
+        "org.gradle.usage": "java-runtime",
+        "org.jetbrains.kotlin.platform.type": "androidJvm"
+      },
+      "files": [
+        {
+          "name": "continuum-android-0.0.3-SNAPSHOT-sources.jar",
+          "url": "continuum-android-0.0.3-SNAPSHOT-sources.jar",
+          "size": 29658,
+          "sha512": "9c48d3c489dbc2ac99a55ef2ce659163ff583087e32eea3064ef0f575b5b9decff300b387f32e6708ac5579e45b58afb5b27ec2cc6cf180da8e1a4e4d3425702",
+          "sha256": "772203cd2aee64880bf8099c9c7f1bbf4f1df84dff3ce94d5a74f00a195ae29f",
+          "sha1": "8426f4f95e44e037415b4a994a772ed2b6998a66",
+          "md5": "08651875571ac4b3afb9979e219d1f23"
+        }
+      ]
+    }
+  ]
+}

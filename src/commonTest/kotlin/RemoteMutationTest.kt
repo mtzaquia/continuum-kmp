@@ -16,17 +16,17 @@ class RemoteMutationTest {
         val clear = scope.update<Unit> { _, _ -> Unavailable }
     }
 
-    @Test fun savedAdaptersConvertUnitAndKeepTheirOwnerAcrossReset() = scenario {
+    @Test fun savedAdaptersConvertUnitAndKeepTheirOwnerAcrossReset() = bucketScenario {
         val bucket = Bucket(RemoteSource.snapshot { 1 }) {
             remote { input: Int -> assertEquals(42, input) }
-        }
+        }.tested(::Mapped)
         val submit = bucket.mutations.mapInput { _: Unit -> 42 }.mapOutput { "Done" }
         bucket.reset()
         assertEquals("Done", submit())
         assertEquals(1, bucket.value.get())
     }
 
-    @Test fun adaptersRunOutsideTheQueueAndSkipFailedOutputs() = scenario {
+    @Test fun adaptersRunOutsideTheQueueAndSkipFailedOutputs() = bucketScenario {
         val started = CompletableDeferred<Unit>()
         val finish = CompletableDeferred<Unit>()
         val bucket = Bucket(RemoteSource.snapshot { 1 }) {
@@ -35,7 +35,7 @@ class RemoteMutationTest {
                 check(input != 2)
                 input
             }
-        }
+        }.tested(::Mapped)
         val first = async { bucket.mutations(1) }
         started.await()
         val inputs = mutableListOf<String>()
@@ -54,11 +54,11 @@ class RemoteMutationTest {
         assertEquals(listOf(3), outputs)
     }
 
-    @Test fun savedOperationsRemainBoundAcrossResetAndIndependentAcrossKeys() = scenario {
+    @Test fun savedOperationsRemainBoundAcrossResetAndIndependentAcrossKeys() = bucketScenario {
         val feeds = Partitioned { key: String ->
             val posts = IdentifiedList(listOf(Post(1, key)), Post::id)
             Bucket(RemoteSource.snapshot { posts }, LocalSource.memory(posts), mutations = ::PostEdits)
-        }
+        }.tested(::Mapped)
         val editor: Mutating<PostEdits> = feeds["a"]
         val rename = editor.mutations.rename
         assertEquals(Post(1, "new"), rename(Rename(1, " new ")))
@@ -73,7 +73,7 @@ class RemoteMutationTest {
         assertTrue(feeds["b"].isLoaded)
     }
 
-    @Test fun optimisticCreationReturnsOnlyTheServerIdBeforeLocalNormalization() = scenario {
+    @Test fun optimisticCreationReturnsOnlyTheServerIdBeforeLocalNormalization() = bucketScenario {
         val disk = mutableListOf<List<Post>>()
         val bucket = Bucket(
             remote = RemoteSource.snapshot { emptyList<Post>() },
@@ -88,7 +88,7 @@ class RemoteMutationTest {
                 assertEquals(" draft ", title)
                 MutationConfirmation.updated(Available(listOf(Post(7, title))), returning = 7)
             }
-        }
+        }.tested(::Mapped)
         bucket.load()
         val id: Int = bucket.mutations(" draft ")
         assertEquals(7, id)
@@ -96,19 +96,19 @@ class RemoteMutationTest {
         assertEquals(2, disk.size)
     }
 
-    @Test fun serverOutputIsIndependentOfStoredValue() = scenario {
+    @Test fun serverOutputIsIndependentOfStoredValue() = bucketScenario {
         val bucket = Bucket(
             remote = RemoteSource.snapshot { 1 },
             local = LocalSource.read({ Available(1) }) { change -> change.payload.map { it * 10 } },
         ) {
             updateValue({ _, n: Int -> n }) { MutationConfirmation.updated(it + 1) }
-        }
+        }.tested(::Mapped)
         bucket.load()
         assertEquals(3, bucket.mutations(2))
         assertEquals(30, bucket.value.get())
     }
 
-    @Test fun successfulEndpointRefreshesFirstPageAndFailureKeepsPriorCursor() = scenario {
+    @Test fun successfulEndpointRefreshesFirstPageAndFailureKeepsPriorCursor() = bucketScenario {
         for (fails in listOf(false, true)) {
             val failure = IllegalStateException("refresh")
             var changed = false
@@ -120,7 +120,7 @@ class RemoteMutationTest {
                 next = { Page(listOf(it), it + 1) },
             )) {
                 remote { _: Unit -> changed = true; "receipt" }
-            }
+            }.tested(::Mapped)
             bucket.load()
             bucket.loadNext()
             assertEquals("receipt", bucket.mutations())
@@ -131,24 +131,24 @@ class RemoteMutationTest {
         }
     }
 
-    @Test fun failureSavingTheRefreshIsALoadError() = scenario {
+    @Test fun failureSavingTheRefreshIsALoadError() = bucketScenario {
         val failure = IllegalStateException("store")
         val bucket = Bucket(
             remote = RemoteSource.snapshot { 2 },
             local = LocalSource.read({ Available(1) }) { throw failure },
-        ) { remote { _: Unit -> "receipt" } }
+        ) { remote { _: Unit -> "receipt" } }.tested(::Mapped)
         bucket.load()
         assertEquals("receipt", bucket.mutations())
         assertSame(failure, bucket.error)
         assertEquals(1, bucket.value.get())
     }
 
-    @Test fun rejectedEndpointLeavesInflightLoadAlone() = scenario {
+    @Test fun rejectedEndpointLeavesInflightLoadAlone() = bucketScenario {
         val started = CompletableDeferred<Unit>()
         val reply = CompletableDeferred<Int>()
         val bucket = Bucket(RemoteSource.snapshot { started.complete(Unit); reply.await() }) {
             remote<Unit, Unit> { error("rejected") }
-        }
+        }.tested(::Mapped)
         val loading = async { bucket.load() }
         started.await()
         assertFailsWith<IllegalStateException> { bucket.mutations() }
@@ -158,7 +158,7 @@ class RemoteMutationTest {
         assertEquals(Update(Available(1)), bucket.snapshots.value)
     }
 
-    @Test fun refreshSupersedesAnUncommittedPage() = scenario {
+    @Test fun refreshSupersedesAnUncommittedPage() = bucketScenario {
         val started = CompletableDeferred<Unit>()
         val finish = CompletableDeferred<Unit>()
         var loads = 0
@@ -169,7 +169,7 @@ class RemoteMutationTest {
                 withContext(NonCancellable) { finish.await() }
                 Page(listOf(it), null)
             },
-        )) { remote { _: Unit -> Unit } }
+        )) { remote { _: Unit -> Unit } }.tested(::Mapped)
         bucket.load()
         val page = async { bucket.loadNext() }
         started.await()
@@ -182,7 +182,7 @@ class RemoteMutationTest {
         assertTrue(bucket.pagination.hasNextPage)
     }
 
-    @Test fun resetRevokesRefreshWithoutDiscardingEndpointOutput() = scenario {
+    @Test fun resetRevokesRefreshWithoutDiscardingEndpointOutput() = bucketScenario {
         for (duringRefresh in listOf(false, true)) {
             val started = CompletableDeferred<Unit>()
             val finish = CompletableDeferred<Int>()
@@ -198,7 +198,7 @@ class RemoteMutationTest {
                 remote { _: Unit ->
                     if (duringRefresh) 42 else { started.complete(Unit); finish.await() }
                 }
-            }
+            }.tested(::Mapped)
             val edit = async { bucket.mutations() }
             started.await()
             assertEquals(duringRefresh, bucket.isLoading)
@@ -210,7 +210,7 @@ class RemoteMutationTest {
         }
     }
 
-    @Test fun revokedEndpointReturnsWithoutWaitingForNewerWrites() = scenario {
+    @Test fun revokedEndpointReturnsWithoutWaitingForNewerWrites() = bucketScenario {
         val endpoint = CompletableDeferred<Int>()
         val writing = CompletableDeferred<Unit>()
         val commit = CompletableDeferred<Unit>()
@@ -220,7 +220,7 @@ class RemoteMutationTest {
                 if (request is LocalWrite.Replace) { writing.complete(Unit); commit.await() }
                 request.payload
             },
-        ) { remote { _: Unit -> endpoint.await() } }
+        ) { remote { _: Unit -> endpoint.await() } }.tested(::Mapped)
         val first = async(start = CoroutineStart.UNDISPATCHED) { bucket.mutations() }
         bucket.reset()
         val newer = async { bucket.load(LoadPolicy.Remote) }
@@ -231,7 +231,7 @@ class RemoteMutationTest {
         assertEquals(2, bucket.value.get())
     }
 
-    @Test fun queuedEditWaitsForRefreshEvenWhenCallerCancels() = scenario {
+    @Test fun queuedEditWaitsForRefreshEvenWhenCallerCancels() = bucketScenario {
         class Edits(scope: RemoteMutationScope<Int>) {
             val submit = scope.remote { _: Unit -> Unit }
             val increment = scope.updateValue<Unit, Unit>({ n, _ -> n + 1 }) { error("denied") }
@@ -247,7 +247,7 @@ class RemoteMutationTest {
                     it.payload
                 },
                 mutations = ::Edits,
-            )
+            ).tested(::Mapped)
             val first = async { bucket.mutations.submit() }
             started.await()
             if (cancel) first.cancel()

@@ -10,18 +10,18 @@ import kotlin.time.TestTimeSource
 class PaginationTest {
     private data class Message(val id: Int, val text: String)
 
-    @Test fun nullItemIsDifferentFromMissingId() = scenario {
+    @Test fun nullItemIsDifferentFromMissingId() = bucketScenario {
         val seed = IdentifiedList(listOf(null, 2)) { it ?: -1 }
         val bucket = Bucket(LocalSource.memory(seed)) {
             updateItem({ id: Int -> id }) { item, _ -> item ?: 1 }
-        }
+        }.tested(::Mapped)
         assertNull(bucket[-1].get())
         assertEquals(Unavailable, bucket[42])
         bucket.mutations(-1)
         assertEquals(listOf(1, 2), bucket.value.get().ids)
     }
 
-    @Test fun indexedPagesUpdateInPlaceIncludingIntegerIds() = scenario {
+    @Test fun indexedPagesUpdateInPlaceIncludingIntegerIds() = bucketScenario {
         val a = Message(1, "first")
         val b = Message(0, "second")
         val edited = a.copy(text = "edited")
@@ -30,7 +30,7 @@ class PaginationTest {
             first = { Page(items(a, b), 2) },
             next = { Page(items(edited, Message(3, "new")), null) },
         )
-        val bucket = Bucket(remote)
+        val bucket = Bucket(remote).tested(::Mapped)
         assertEquals(Unavailable, bucket[0])
         assertFailsWith<InitialPageNotLoaded> { bucket.loadNext() }
         bucket.load()
@@ -48,16 +48,17 @@ class PaginationTest {
         assertEquals(Unavailable, bucket[1])
     }
 
-    @Test fun failedPageRetriesCursorAndSuccessfulPageDoesNotRenewFreshness() = scenario {
+    @Test fun failedPageRetriesCursorAndSuccessfulPageDoesNotRenewFreshness() = bucketScenario {
         val time = TestTimeSource()
         var loads = 0
         var fail = true
-        val bucket = Bucket(remote = RemoteSource.initial(
+        val original = Bucket(remote = RemoteSource.initial(
             staleAfter = 5.seconds,
             first = { Page(listOf(++loads), 7) },
             next = { check(!fail); Page(listOf(it, it), null) },
         ))
-        bucket.clock = time
+        val bucket = original.tested(::Mapped)
+        original.clock = time
         bucket.load()
         time += 6.seconds
         assertFails { bucket.loadNext() }
@@ -71,12 +72,12 @@ class PaginationTest {
         assertEquals(listOf(2), bucket.value.get())
     }
 
-    @Test fun cancelledPageSourceThrowsAndLeavesCursorForRetry() = scenario {
+    @Test fun cancelledPageSourceThrowsAndLeavesCursorForRetry() = bucketScenario {
         var attempts = 0
         val bucket = Bucket(remote = RemoteSource.initial(first = { Page(listOf(1), 2) }) {
             if (++attempts == 1) throw CancellationException("page")
             Page(listOf(it), null)
-        })
+        }).tested(::Mapped)
         bucket.load()
         assertFailsWith<CancellationException> { bucket.loadNext() }
         assertEquals(Update(Available(listOf(1))), bucket.snapshots.value)
@@ -86,7 +87,7 @@ class PaginationTest {
         assertEquals(listOf(1, 2), bucket.value.get())
     }
 
-    @Test fun pageRechecksCursorAfterFailedInitialReadOrFetch() = scenario {
+    @Test fun pageRechecksCursorAfterFailedInitialReadOrFetch() = bucketScenario {
         for (failLocally in listOf(true, false)) {
             val entered = CompletableDeferred<Unit>()
             val release = CompletableDeferred<Unit>()
@@ -104,7 +105,7 @@ class PaginationTest {
                     first = { assertFalse(failLocally); failInitial() },
                     next = { fail("Unexpected page") },
                 ),
-            )
+            ).tested(::Mapped)
             val initial = async { bucket.load() }
             entered.await()
             val page = async(start = CoroutineStart.UNDISPATCHED) {
@@ -119,7 +120,7 @@ class PaginationTest {
         }
     }
 
-    @Test fun pageWaitingForFailedRefreshCanUsePreviousCursor() = scenario {
+    @Test fun pageWaitingForFailedRefreshCanUsePreviousCursor() = bucketScenario {
         val entered = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
         val problem = IllegalStateException("refresh")
@@ -130,7 +131,7 @@ class PaginationTest {
                 release.await()
                 throw problem
             }
-        }) { Page(listOf(it), null) })
+        }) { Page(listOf(it), null) }).tested(::Mapped)
         bucket.load()
         val refresh = async { bucket.load(LoadPolicy.Remote) }
         entered.await()
@@ -143,7 +144,7 @@ class PaginationTest {
         assertFalse(bucket.pagination.hasNextPage)
     }
 
-    @Test fun pageFailureAndRecoveryPreserveTheSnapshotFailure() = scenario {
+    @Test fun pageFailureAndRecoveryPreserveTheSnapshotFailure() = bucketScenario {
         val refreshError = IllegalStateException("refresh")
         val pageError = IllegalStateException("page")
         var loads = 0
@@ -151,7 +152,7 @@ class PaginationTest {
         val bucket = Bucket(remote = RemoteSource.initial(
             first = { if (++loads == 2) throw refreshError else Page(listOf(1), 2) },
             next = { if (++attempts == 1) throw pageError else Page(listOf(it), null) },
-        ))
+        )).tested(::Mapped)
         bucket.load()
         bucket.load(LoadPolicy.Remote)
         val before = Update(Available(listOf(1)), refreshError)
@@ -176,7 +177,7 @@ class PaginationTest {
         }
     }
 
-    @Test fun pageWriteFailureAndRetryKeepLocalErrorUntilSuccessfulRead() = scenario {
+    @Test fun pageWriteFailureAndRetryKeepLocalErrorUntilSuccessfulRead() = bucketScenario {
         var disk: Availability<List<Int>> = Unavailable
         var failRead = true
         var attempts = 0
@@ -189,7 +190,7 @@ class PaginationTest {
                 } else change.payload
                 disk
             },
-        )
+        ).tested(::Mapped)
         bucket.load(LoadPolicy.Remote)
         bucket.load(LoadPolicy.Local)
         val problem = assertNotNull(bucket.error)
@@ -203,7 +204,7 @@ class PaginationTest {
         assertNull(bucket.error)
     }
 
-    @Test fun nestedPageMergePreservesSiblings() = scenario {
+    @Test fun nestedPageMergePreservesSiblings() = bucketScenario {
         data class Feed(val title: String, val ids: List<Int>)
         val bucket = Bucket(
             remote = RemoteSource.initial(
@@ -211,13 +212,13 @@ class PaginationTest {
                 next = { Page(Feed("two", listOf(it)), null) },
             ),
             local = PaginatedLocalSource.memory { a, b -> a.copy(ids = a.ids + b.ids) },
-        )
+        ).tested(::Mapped)
         bucket.load()
         bucket.loadNext()
         assertEquals(Feed("one", listOf(1, 2)), bucket.value.get())
     }
 
-    @Test fun unsavedConfirmationIsRetriedBeforeMergingIntoStorage() = scenario {
+    @Test fun unsavedConfirmationIsRetriedBeforeMergingIntoStorage() = bucketScenario {
         val writes = mutableListOf<PaginatedLocalWrite<List<Int>>>()
         var disk: Availability<List<Int>> = Unavailable
         var rejectReplace = true
@@ -239,7 +240,7 @@ class PaginationTest {
             mutations = { updateValue({ current, _: Int -> current }) { value ->
                 MutationConfirmation.updated(listOf(value))
             } },
-        )
+        ).tested(::Mapped)
         bucket.load()
         assertEquals(listOf(5), bucket.mutations(5))
         bucket.load(LoadPolicy.Local)

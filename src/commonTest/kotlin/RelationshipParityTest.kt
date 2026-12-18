@@ -9,13 +9,19 @@ import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TestTimeSource
 
 class RelationshipParityTest {
-    private fun relationships(block: suspend CoroutineScope.(CoroutineScope) -> Unit) = scenario {
+    private fun relationships(block: suspend CoroutineScope.(CoroutineScope) -> Unit) =
+        scenario { withOwner(block) }
+
+    private fun bucketRelationships(block: suspend BucketScenario.(CoroutineScope) -> Unit) =
+        bucketScenario { withOwner(block) }
+
+    private suspend fun <S : CoroutineScope> S.withOwner(block: suspend S.(CoroutineScope) -> Unit) {
         val owner = CoroutineScope(coroutineContext + SupervisorJob())
         try { block(owner) } finally { owner.cancel() }
     }
 
-    @Test fun remoteMutationRefreshResolvesUnchangedRootIdsAgain() = relationships { owner ->
-        val root = Bucket(RemoteSource.snapshot { listOf(1) }) { remote { _: Unit -> Unit } }
+    @Test fun remoteMutationRefreshResolvesUnchangedRootIdsAgain() = bucketRelationships { owner ->
+        val root = Bucket(RemoteSource.snapshot { listOf(1) }) { remote { _: Unit -> Unit } }.tested(::Mapped)
         var calls = 0
         val input = root.resolving(owner, { it }) { ++calls }
         Composition(input) { it.related.getValue(1) }.use { result ->
@@ -93,9 +99,9 @@ class RelationshipParityTest {
         }
     }
 
-    @Test fun sharedChildUsesOneRootFetchAndParallelLookupsForMissingIds() = relationships { owner ->
+    @Test fun sharedChildUsesOneRootFetchAndParallelLookupsForMissingIds() = bucketRelationships { owner ->
         var loads = 0
-        val root = Bucket(remote = RemoteSource.snapshot { loads++; listOf(1, 2, 3, 2) })
+        val root = Bucket(remote = RemoteSource.snapshot { loads++; listOf(1, 2, 3, 2) }).tested(::Mapped)
         val calls = mutableListOf<Int>()
         val replies = listOf(2, 3).associateWith { CompletableDeferred<String>() }
         val both = CompletableDeferred<Unit>()
@@ -122,11 +128,11 @@ class RelationshipParityTest {
         }
     }
 
-    @Test fun failedPageLookupRetriesOnlyFailedIdsWithoutFetchingAnotherPage() = relationships { owner ->
+    @Test fun failedPageLookupRetriesOnlyFailedIdsWithoutFetchingAnotherPage() = bucketRelationships { owner ->
         var pages = 0
         val root = Bucket(remote = RemoteSource.initial(
             first = { Page(listOf(1), 2) }, next = { pages++; Page(listOf(2, 3), null) },
-        ))
+        )).tested(::Mapped)
         val calls = mutableListOf<Int>()
         val retry = CompletableDeferred<Int>()
         val started = CompletableDeferred<Unit>()
@@ -156,10 +162,10 @@ class RelationshipParityTest {
         }
     }
 
-    @Test fun pageArrivingDuringLoadExtendsItsWait() = relationships { owner ->
+    @Test fun pageArrivingDuringLoadExtendsItsWait() = bucketRelationships { owner ->
         val root = Bucket(remote = RemoteSource.initial(
             first = { Page(listOf(1), 2) }, next = { Page(listOf(1, 2), null) },
-        ))
+        )).tested(::Mapped)
         val calls = mutableListOf<Int>()
         val started = List(3) { CompletableDeferred<Unit>() }
         val replies = List(3) { CompletableDeferred<Int>() }
@@ -184,14 +190,14 @@ class RelationshipParityTest {
         }
     }
 
-    @Test fun cachedPairSurvivesValidationUntilReplacementIsComplete() = relationships { owner ->
+    @Test fun cachedPairSurvivesValidationUntilReplacementIsComplete() = bucketRelationships { owner ->
         val reply = CompletableDeferred<List<Int>>()
         val lookup = CompletableDeferred<String>()
         val resolving = CompletableDeferred<Unit>()
         val root = Bucket(
             remote = RemoteSource.snapshot(Duration.ZERO) { reply.await() },
             local = LocalSource.read({ Available(listOf(1)) }) { it.payload },
-        )
+        ).tested(::Mapped)
         val input = Input(root).resolving(owner, { it }) {
             if (it == 1) "one" else { resolving.complete(Unit); lookup.await() }
         }
@@ -207,11 +213,12 @@ class RelationshipParityTest {
         }
     }
 
-    @Test fun expiredRefreshThroughChildInvalidatesEvenAnEqualRoot() = relationships { owner ->
+    @Test fun expiredRefreshThroughChildInvalidatesEvenAnEqualRoot() = bucketRelationships { owner ->
         val time = TestTimeSource()
         var attempts = 0
-        val root = Bucket(remote = RemoteSource.snapshot(1.seconds) { listOf(1) })
-        root.clock = time
+        val original = Bucket(remote = RemoteSource.snapshot(1.seconds) { listOf(1) })
+        val root = original.tested(::Mapped)
+        original.clock = time
         Composition(Input(root)) { it }.use { child ->
             val input = Input(child).resolving(owner, { it }) { check(++attempts != 2); attempts }
             Composition(input) { it.related.getValue(1) }.use { rows ->
@@ -230,8 +237,8 @@ class RelationshipParityTest {
         }
     }
 
-    @Test fun cancelledWaiterLeavesLookupAliveAndResetRevokesItsResult() = relationships { owner ->
-        val root = Bucket(LocalSource.memory(listOf(1)))
+    @Test fun cancelledWaiterLeavesLookupAliveAndResetRevokesItsResult() = bucketRelationships { owner ->
+        val root = Bucket(LocalSource.memory(listOf(1))).tested(::Mapped)
         val entered = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
         var calls = 0

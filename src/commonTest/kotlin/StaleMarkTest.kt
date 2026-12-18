@@ -7,10 +7,10 @@ import kotlin.test.*
 import kotlin.time.Duration.Companion.minutes
 
 class StaleMarkTest {
-    @Test fun markingIsSilentAndCompositionOnlyRefreshesTheMarkedPartition() = scenario {
+    @Test fun markingIsSilentAndCompositionOnlyRefreshesTheMarkedPartition() = bucketScenario {
         var calls = 0
         val source = RemoteSource.snapshot { check(++calls != 3); calls }
-        val feeds = Partitioned { _: Int -> Bucket(source) }
+        val feeds = Partitioned { _: Int -> Bucket(source) }.tested(::Mapped)
         val first = feeds[1]
         val second = feeds[2]
         first.load()
@@ -35,13 +35,13 @@ class StaleMarkTest {
         }
     }
 
-    @Test fun cacheHitsAndLocalReadsLeaveTheMarkIntact() = scenario {
+    @Test fun cacheHitsAndLocalReadsLeaveTheMarkIntact() = bucketScenario {
         var disk = 9
         var calls = 0
         val bucket = Bucket(
             remote = RemoteSource.snapshot { ++calls },
             local = LocalSource.read({ Available(disk) }) { disk = it.payload.get(); it.payload },
-        )
+        ).tested(::Mapped)
         bucket.markStale()
         bucket.load()
         assertEquals(1, bucket.value.get())
@@ -55,13 +55,13 @@ class StaleMarkTest {
         assertEquals(2, calls)
     }
 
-    @Test fun pageKeepsMarkUntilFirstPageSucceeds() = scenario {
+    @Test fun pageKeepsMarkUntilFirstPageSucceeds() = bucketScenario {
         var calls = 0
         val bucket = Bucket(RemoteSource.initial(
             staleAfter = 10.minutes,
             first = { Page(listOf(++calls), 7) },
             next = { Page(listOf(it), null) },
-        ))
+        )).tested(::Mapped)
         bucket.load()
         bucket.markStale()
         assertTrue(bucket.pagination.hasNextPage)
@@ -74,7 +74,7 @@ class StaleMarkTest {
         assertEquals(2, calls)
     }
 
-    @Test fun resetOnlyClearsTheOriginalMarkOnSuccess() = scenario {
+    @Test fun resetOnlyClearsTheOriginalMarkOnSuccess() = bucketScenario {
         for (fail in listOf(false, true)) for (remark in listOf(false, true)) {
             val started = CompletableDeferred<Unit>()
             val finish = CompletableDeferred<Unit>()
@@ -89,7 +89,7 @@ class StaleMarkTest {
                     }
                     it.payload
                 },
-            )
+            ).tested(::Mapped)
             bucket.load()
             bucket.markStale()
             val reset = async { runCatching { bucket.reset() } }
@@ -103,7 +103,7 @@ class StaleMarkTest {
         }
     }
 
-    @Test fun postMarkLoadersWaitForOlderFetchThenShareANewOne() = scenario {
+    @Test fun postMarkLoadersWaitForOlderFetchThenShareANewOne() = bucketScenario {
         for (policy in listOf(LoadPolicy.Automatic, LoadPolicy.Remote)) {
             val started = List(2) { CompletableDeferred<Unit>() }
             val replies = List(2) { CompletableDeferred<Int>() }
@@ -112,7 +112,7 @@ class StaleMarkTest {
                 val index = calls++
                 started[index].complete(Unit)
                 replies[index].await()
-            })
+            }).tested(::Mapped)
             bucket.markStale()
             val old = async { bucket.load() }
             started[0].await()
@@ -133,7 +133,7 @@ class StaleMarkTest {
         }
     }
 
-    @Test fun markDuringWriteSurvivesCommit() = scenario {
+    @Test fun markDuringWriteSurvivesCommit() = bucketScenario {
         val started = CompletableDeferred<Unit>()
         val finish = CompletableDeferred<Unit>()
         val writes = mutableListOf<Int>()
@@ -146,7 +146,7 @@ class StaleMarkTest {
                 writes += it.payload.get()
                 it.payload
             },
-        )
+        ).tested(::Mapped)
         val old = async { bucket.load() }
         started.await()
         bucket.markStale()
@@ -157,11 +157,11 @@ class StaleMarkTest {
         assertEquals(listOf(1, 2), writes)
     }
 
-    @Test fun cancellingWaiterLeavesValidationForLater() = scenario {
+    @Test fun cancellingWaiterLeavesValidationForLater() = bucketScenario {
         val started = CompletableDeferred<Unit>()
         val finish = CompletableDeferred<Unit>()
         var calls = 0
-        val bucket = Bucket(RemoteSource.snapshot { started.complete(Unit); finish.await(); ++calls })
+        val bucket = Bucket(RemoteSource.snapshot { started.complete(Unit); finish.await(); ++calls }).tested(::Mapped)
         val old = async { bucket.load() }
         started.await()
         bucket.markStale()
@@ -175,7 +175,7 @@ class StaleMarkTest {
         assertEquals(2, bucket.value.get())
     }
 
-    @Test fun markDuringOptimisticEditSurvivesConfirmationOrRollback() = scenario {
+    @Test fun markDuringOptimisticEditSurvivesConfirmationOrRollback() = bucketScenario {
         for (reject in listOf(false, true)) {
             val finish = CompletableDeferred<Unit>()
             val bucket = Bucket(RemoteSource.snapshot { 1 }, LocalSource.memory(9)) {
@@ -184,7 +184,7 @@ class StaleMarkTest {
                     check(!reject)
                     MutationConfirmation.updated(7)
                 }
-            }
+            }.tested(::Mapped)
             val edit = async(start = CoroutineStart.UNDISPATCHED) { runCatching { bucket.mutations() } }
             assertEquals(8, bucket.value.get())
             bucket.markStale()
@@ -196,7 +196,7 @@ class StaleMarkTest {
         }
     }
 
-    @Test fun failedMutationRefreshRetriesOnlyTheLoad() = scenario {
+    @Test fun failedMutationRefreshRetriesOnlyTheLoad() = bucketScenario {
         for (failWrite in listOf(false, true)) {
             var loads = 0
             var endpoints = 0
@@ -206,7 +206,7 @@ class StaleMarkTest {
                     check(!failWrite || it.payload != Available(1))
                     it.payload
                 },
-            ) { remote { reject: Boolean -> endpoints++; check(!reject); 42 } }
+            ) { remote { reject: Boolean -> endpoints++; check(!reject); 42 } }.tested(::Mapped)
             bucket.load()
             assertFailsWith<IllegalStateException> { bucket.mutations(true) }
             bucket.load()

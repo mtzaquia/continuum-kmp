@@ -12,8 +12,8 @@ internal fun scenario(block: suspend CoroutineScope.() -> Unit) = runBlocking {
 }
 
 class BucketTest {
-    @Test fun coalescedResetBeforeEqualReplacementIsObservable() = scenario {
-        val bucket = Bucket(remote = RemoteSource.snapshot { 1 })
+    @Test fun coalescedResetBeforeEqualReplacementIsObservable() = bucketScenario {
+        val bucket = Bucket(remote = RemoteSource.snapshot { 1 }).tested(::Mapped)
         bucket.load()
         val observing = CompletableDeferred<Unit>()
         val resume = CompletableDeferred<Unit>()
@@ -29,9 +29,9 @@ class BucketTest {
         assertEquals(listOf(Update(Available(1)), Update(), Update(Available(1))), updates.await())
     }
 
-    @Test fun customStoreCanReturnPresentNullAndThenMiss() = scenario {
+    @Test fun customStoreCanReturnPresentNullAndThenMiss() = bucketScenario {
         var stored: Availability<Int?> = Available(null)
-        val bucket = Bucket(LocalSource.read({ stored }) { it.payload })
+        val bucket = Bucket(LocalSource.read({ stored }) { it.payload }).tested(::Mapped)
         bucket.load()
         assertNull(bucket.value.get())
         stored = Unavailable
@@ -40,9 +40,9 @@ class BucketTest {
         assertNull(bucket.error)
     }
 
-    @Test fun memoryKeepsAvailableNullDistinctFromReset() = scenario {
+    @Test fun memoryKeepsAvailableNullDistinctFromReset() = bucketScenario {
         val local = LocalSource.memory<String?>(initialValue = null)
-        val bucket = Bucket(local)
+        val bucket = Bucket(local).tested(::Mapped)
         assertTrue(bucket.isLoaded)
         assertNull(bucket.value.get())
         assertEquals(Available(null), bucket.snapshots.first().value)
@@ -50,13 +50,13 @@ class BucketTest {
         bucket.load()
         assertFalse(bucket.isLoaded)
         assertFailsWith<UnavailableException> { bucket.value.get() }
-        assertTrue(Bucket(local).isLoaded)
-        assertEquals(Unavailable, Bucket<String?>().value)
+        assertTrue(Bucket(local).tested(::Mapped).isLoaded)
+        assertEquals(Unavailable, Bucket<String?>().tested(::Mapped).value)
     }
 
-    @Test fun subscribersReplayAndRemainAliveAcrossReset() = scenario {
+    @Test fun subscribersReplayAndRemainAliveAcrossReset() = bucketScenario {
         var next = "latest"
-        val bucket = Bucket(remote = RemoteSource.snapshot { next })
+        val bucket = Bucket(remote = RemoteSource.snapshot { next }).tested(::Mapped)
         val first = async(Dispatchers.Unconfined) { bucket.updates.take(3).toList() }
         bucket.load()
         val second = async(Dispatchers.Unconfined) { bucket.snapshots.take(3).toList() }
@@ -69,9 +69,9 @@ class BucketTest {
         assertEquals(expected, second.await())
     }
 
-    @Test fun errorsRetainLastSuccessAndRecover() = scenario {
+    @Test fun errorsRetainLastSuccessAndRecover() = bucketScenario {
         var result: Result<String?> = Result.failure(IllegalStateException("initial"))
-        val bucket = Bucket(remote = RemoteSource.snapshot { result.getOrThrow() })
+        val bucket = Bucket(remote = RemoteSource.snapshot { result.getOrThrow() }).tested(::Mapped)
         repeat(2) {
             bucket.load()
             assertEquals(Unavailable, bucket.value)
@@ -90,13 +90,13 @@ class BucketTest {
         assertEquals(Update(Available("new")), bucket.snapshots.value)
     }
 
-    @Test fun customStorageCommitsCanonicalValueAndReadsExplicitly() = scenario {
+    @Test fun customStorageCommitsCanonicalValueAndReadsExplicitly() = bucketScenario {
         var disk: Availability<String> = Available("cache")
         var reads = 0
         val local = LocalSource.read({ reads++; disk }) { change ->
             change.payload.map { it.uppercase() }.also { disk = it }
         }
-        val bucket = Bucket(local = local, remote = RemoteSource.snapshot { "fresh" })
+        val bucket = Bucket(local = local, remote = RemoteSource.snapshot { "fresh" }).tested(::Mapped)
         bucket.load()
         assertEquals("cache", bucket.value.get())
         disk = Available("external")
@@ -113,13 +113,13 @@ class BucketTest {
         assertEquals("FRESH", bucket.value.get())
     }
 
-    @Test fun localReadFailureStopsAutomaticAndHitPreservesRemoteFailure() = scenario {
+    @Test fun localReadFailureStopsAutomaticAndHitPreservesRemoteFailure() = bucketScenario {
         var failure = true
         var fetched = false
         val bucket = Bucket(
             local = LocalSource.read({ check(!failure); Available(7) }) { it.payload },
             remote = RemoteSource.snapshot<Int> { fetched = true; error("offline") },
-        )
+        ).tested(::Mapped)
         bucket.load()
         assertFalse(fetched)
         failure = false
@@ -131,14 +131,15 @@ class BucketTest {
         assertEquals(7, bucket.value.get())
     }
 
-    @Test fun freshnessIsPerBucketAndLocalReadsDoNotRenewIt() = scenario {
+    @Test fun freshnessIsPerBucketAndLocalReadsDoNotRenewIt() = bucketScenario {
         val time = TestTimeSource()
         var calls = 0
         var reads = 0
         val local = LocalSource.read({ reads++; Available(0) }) { it.payload }
         val remote = RemoteSource.snapshot(10.seconds) { ++calls }
-        val bucket = Bucket(remote, local)
-        bucket.clock = time
+        val original = Bucket(remote, local)
+        val bucket = original.tested(::Mapped)
+        original.clock = time
         bucket.load()
         assertEquals(1, bucket.value.get())
         time += 9.seconds
@@ -149,27 +150,28 @@ class BucketTest {
         bucket.load()
         assertEquals(2, bucket.value.get())
         assertEquals(2, reads)
-        Bucket(remote, local).load()
+        Bucket(remote, local).tested(::Mapped).load()
         assertEquals(3, calls)
         assertFailsWith<IllegalArgumentException> { RemoteSource.snapshot((-1).seconds) { 0 } }
     }
 
-    @Test fun invalidationClearsMemoryWithoutRestoringSeed() = scenario {
+    @Test fun invalidationClearsMemoryWithoutRestoringSeed() = bucketScenario {
         val events = MutableSharedFlow<Unit>()
-        val bucket = Bucket(LocalSource.memory(3, events))
+        val original = Bucket(LocalSource.memory(3, events))
+        val bucket = original.tested(::Mapped)
         events.emit(Unit)
         bucket.snapshots.first { !it.value.isAvailable }
         bucket.load()
         assertEquals(Unavailable, bucket.value)
-        bucket.close()
+        original.close()
         events.subscriptionCount.first { it == 0 }
     }
 
-    @Test fun invalidCommitFailsTheLoad() = scenario {
+    @Test fun invalidCommitFailsTheLoad() = bucketScenario {
         val bucket = Bucket(
             remote = RemoteSource.snapshot { 1 },
             local = LocalSource.read({ Unavailable }) { Unavailable },
-        )
+        ).tested(::Mapped)
         bucket.load()
         assertIs<InconsistentStoredAvailability>(bucket.error)
         assertFalse(bucket.isLoaded)

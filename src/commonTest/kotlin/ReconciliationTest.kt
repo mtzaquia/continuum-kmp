@@ -7,7 +7,7 @@ import kotlin.test.*
 import kotlin.time.Duration
 
 class ReconciliationTest {
-    @Test fun endpointThatReturnsAfterCancellationStillConfirmsUnlessReset() = scenario {
+    @Test fun endpointThatReturnsAfterCancellationStillConfirmsUnlessReset() = bucketScenario {
         for (reset in listOf(false, true)) {
             val started = CompletableDeferred<Unit>()
             val response = CompletableDeferred<Int>()
@@ -16,7 +16,7 @@ class ReconciliationTest {
                     started.complete(Unit)
                     MutationConfirmation.updated(Available(withContext(NonCancellable) { response.await() }))
                 }
-            }
+            }.tested(::Mapped)
             val call = async { bucket.mutations(2) }
             started.await()
             assertEquals(2, bucket.value.get())
@@ -37,11 +37,11 @@ class ReconciliationTest {
         )
     }
 
-    @Test fun explicitClearIsDistinctFromSkipAndDropsPageAndError() = scenario {
+    @Test fun explicitClearIsDistinctFromSkipAndDropsPageAndError() = bucketScenario {
         val bucket = Bucket(
             remote = failingRefresh(),
             mutations = { noChange<Unit>() to update<Unit> { _, _ -> Unavailable } },
-        )
+        ).tested(::Mapped)
         bucket.load()
         bucket.load(LoadPolicy.Remote)
         assertNotNull(bucket.error)
@@ -55,7 +55,7 @@ class ReconciliationTest {
         assertFailsWith<InitialPageNotLoaded> { bucket.loadNext() }
     }
 
-    @Test fun rejectedClearRestoresSnapshotErrorAndAcknowledgedEdit() = scenario {
+    @Test fun rejectedClearRestoresSnapshotErrorAndAcknowledgedEdit() = bucketScenario {
         val bucket = Bucket(
             remote = failingRefresh(),
             mutations = {
@@ -64,7 +64,7 @@ class ReconciliationTest {
                     MutationConfirmation.Acknowledged
                 }
             },
-        )
+        ).tested(::Mapped)
         bucket.load()
         bucket.load(LoadPolicy.Remote)
         val loadError = assertNotNull(bucket.error)
@@ -75,7 +75,7 @@ class ReconciliationTest {
         assertEquals(listOf(1, 7), bucket.value.get())
     }
 
-    @Test fun confirmationUsesTheCollectionReturnedByTheOptimisticWrite() = scenario {
+    @Test fun confirmationUsesTheCollectionReturnedByTheOptimisticWrite() = bucketScenario {
         data class Item(val id: Int, val label: String)
         fun items(vararg values: Item) = IdentifiedList(values.toList(), Item::id)
         var disk = items(Item(1, "one"), Item(2, "two"))
@@ -90,7 +90,7 @@ class ReconciliationTest {
                 assertEquals(listOf(3), disk.ids)
                 MutationConfirmation.updated(Item(4, "confirmed"))
             } },
-        )
+        ).tested(::Mapped)
         bucket.load()
         bucket.mutations(1)
         assertEquals(listOf(4), disk.ids)
@@ -98,7 +98,7 @@ class ReconciliationTest {
         assertEquals("confirmed", bucket[4].get().label)
     }
 
-    @Test fun rejectedFollowUpRestoresUnsavedConfirmationUntilNextCommit() = scenario {
+    @Test fun rejectedFollowUpRestoresUnsavedConfirmationUntilNextCommit() = bucketScenario {
         var disk: Availability<Int> = Available(1)
         var reject = false
         val failure = IllegalStateException("store")
@@ -114,7 +114,7 @@ class ReconciliationTest {
             remote = RemoteSource.snapshot { 1 },
             local = LocalSource.read({ disk }) { if (reject) throw failure; disk = it.payload; it.payload },
             mutations = ::Edits,
-        )
+        ).tested(::Mapped)
         bucket.load()
         val result = bucket.mutations.confirm()
         assertEquals(3, result)
@@ -131,7 +131,7 @@ class ReconciliationTest {
         assertEquals(5, bucket.value.get())
     }
 
-    @Test fun failedConfirmationRemainsVisibleUntilRefreshCommits() = scenario {
+    @Test fun failedConfirmationRemainsVisibleUntilRefreshCommits() = bucketScenario {
         for (policy in listOf(LoadPolicy.Automatic, LoadPolicy.Remote)) {
             var disk: Availability<Int> = Available(1)
             val writing = CompletableDeferred<Unit>()
@@ -147,7 +147,7 @@ class ReconciliationTest {
                     it.payload
                 },
                 mutations = { updateValue({ old, _: Int -> old }) { MutationConfirmation.updated(it) } },
-            )
+            ).tested(::Mapped)
             bucket.load(LoadPolicy.Local)
             assertEquals(2, bucket.mutations(2))
             val refresh = async { bucket.load(policy) }
@@ -161,7 +161,7 @@ class ReconciliationTest {
         }
     }
 
-    @Test fun failedResetWaitsForCanonicalResultOfConfirmedWrite() = scenario {
+    @Test fun failedResetWaitsForCanonicalResultOfConfirmedWrite() = bucketScenario {
         val writing = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
         var disk = 0
@@ -176,7 +176,7 @@ class ReconciliationTest {
                 Available(disk)
             },
             mutations = { updateValue({ old, _: Int -> old }) { MutationConfirmation.updated(it) } },
-        )
+        ).tested(::Mapped)
         bucket.load()
         val edit = async { bucket.mutations(5) }
         writing.await()
@@ -189,7 +189,7 @@ class ReconciliationTest {
         assertEquals(1, bucket.value.get())
     }
 
-    @Test fun skippedEditsLeaveInflightLoadAlone() = scenario {
+    @Test fun skippedEditsLeaveInflightLoadAlone() = bucketScenario {
         val started = CompletableDeferred<Unit>()
         val reply = CompletableDeferred<Int>()
         val bucket = Bucket(
@@ -198,7 +198,7 @@ class ReconciliationTest {
                 listOf(noChange<Unit>(), updateValue<Unit> { value, _ -> value + 1 },
                     updateValue({ _, _: Unit -> error("missing") }) { MutationConfirmation.Acknowledged })
             },
-        )
+        ).tested(::Mapped)
         val load = async { bucket.load() }
         started.await()
         for (op in bucket.mutations) {
@@ -210,7 +210,7 @@ class ReconciliationTest {
         assertEquals(9, bucket.value.get())
     }
 
-    @Test fun remoteSuccessAlwaysStartsAFreshLoad() = scenario {
+    @Test fun remoteSuccessAlwaysStartsAFreshLoad() = bucketScenario {
         for (loadFirst in listOf(false, true)) {
             val loading = CompletableDeferred<Unit>()
             val refreshing = CompletableDeferred<Int>()
@@ -219,7 +219,7 @@ class ReconciliationTest {
                 local = LocalSource.memory(1),
                 remote = RemoteSource.snapshot { if (loading.complete(Unit)) refreshing.await() else 12 },
                 mutations = { remote { _: Unit -> endpoint.await() } },
-            )
+            ).tested(::Mapped)
             val load = async { bucket.load(LoadPolicy.Remote) }
             loading.await()
             val edit = async(start = CoroutineStart.UNDISPATCHED) { bucket.mutations(Unit) }
@@ -233,7 +233,7 @@ class ReconciliationTest {
         }
     }
 
-    @Test fun editsAndResetFenceLateResponsesAcrossAnotherCompletedRefresh() = scenario {
+    @Test fun editsAndResetFenceLateResponsesAcrossAnotherCompletedRefresh() = bucketScenario {
         for (reset in listOf(false, true)) {
             val started = CompletableDeferred<Unit>()
             val reply = CompletableDeferred<Int>()
@@ -243,7 +243,7 @@ class ReconciliationTest {
                     if (started.complete(Unit)) withContext(NonCancellable) { reply.await() } else 2
                 },
                 mutations = { update { _, n: Int -> Available(n) } },
-            )
+            ).tested(::Mapped)
             val old = async { bucket.load(LoadPolicy.Remote) }
             started.await()
             try {
@@ -255,7 +255,7 @@ class ReconciliationTest {
         }
     }
 
-    @Test fun waitingLoadsObserveOnlyTheSettledMutation() = scenario {
+    @Test fun waitingLoadsObserveOnlyTheSettledMutation() = bucketScenario {
         for (policy in listOf(LoadPolicy.Remote, LoadPolicy.Automatic, LoadPolicy.Local)) {
             val response = CompletableDeferred<Int>()
             var calls = 0
@@ -265,7 +265,7 @@ class ReconciliationTest {
                 mutations = { update({ _, op: Int -> Available(op) }) {
                     MutationConfirmation.updated(Available(response.await()))
                 } },
-            )
+            ).tested(::Mapped)
             val edit = async(start = CoroutineStart.UNDISPATCHED) { bucket.mutations(2) }
             val wait = async(start = CoroutineStart.UNDISPATCHED) { bucket.load(policy) }
             assertFalse(wait.isCompleted)

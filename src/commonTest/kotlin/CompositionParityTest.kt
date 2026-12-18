@@ -62,7 +62,7 @@ class CompositionParityTest {
         }
     }
 
-    @Test fun partitionRetryRetainsItsErrorUntilAnotherOutcomeArrives() = scenario {
+    @Test fun partitionRetryRetainsItsErrorUntilAnotherOutcomeArrives() = bucketScenario {
         for (seeded in listOf(false, true)) for (retryFails in listOf(false, true)) {
             val first = IllegalStateException("first")
             val started = CompletableDeferred<Unit>()
@@ -79,7 +79,7 @@ class CompositionParityTest {
                         2
                     },
                 )
-            }
+            }.tested(::Mapped)
             val bucket = parts["a"]
             Composition(Input(bucket)) { it }.use { result ->
                 result.load(CompositionLoadPolicy.RemoteWhenAvailable)
@@ -189,14 +189,14 @@ class CompositionParityTest {
         }
     }
 
-    @Test fun graphUsesSelectedPolicyOnceAcrossSharedInputsAndPartitions() = scenario {
+    @Test fun graphUsesSelectedPolicyOnceAcrossSharedInputsAndPartitions() = bucketScenario {
         for (policy in CompositionLoadPolicy.entries) {
             var calls = 0
             val parts = Partitioned { key: String ->
                 Bucket(local = LocalSource.read({ Available("local$key") }) { it.payload },
                     remote = RemoteSource.snapshot { calls++; "remote$key" })
-            }
-            val local = Bucket(LocalSource.read({ Available(1) }) { it.payload })
+            }.tested(::Mapped)
+            val local = Bucket(LocalSource.read({ Available(1) }) { it.payload }).tested(::Mapped)
             val bucket = parts["a"]
             Composition(Input(bucket)) { it }.use { child ->
                 Composition(Input(local), Input(bucket).optional(), Input(child)) { a, b, c -> "$a/$b/$c" }.use {
@@ -251,10 +251,10 @@ class CompositionParityTest {
         }
     }
 
-    @Test fun cancellingGraphLeavesSharedBucketFetchRunning() = scenario {
+    @Test fun cancellingGraphLeavesSharedBucketFetchRunning() = bucketScenario {
         val reply = CompletableDeferred<Int>()
         val started = CompletableDeferred<Unit>()
-        val bucket = Bucket(remote = RemoteSource.snapshot { started.complete(Unit); reply.await() })
+        val bucket = Bucket(remote = RemoteSource.snapshot { started.complete(Unit); reply.await() }).tested(::Mapped)
         Composition(Input(bucket)) { it }.use { result ->
             val load = launch { result.load() }
             started.await()

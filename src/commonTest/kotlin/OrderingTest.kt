@@ -5,7 +5,7 @@ import kotlinx.coroutines.*
 import kotlin.test.*
 
 class OrderingTest {
-    @Test fun failedResetDuringEditRestoresBothOriginals() = scenario {
+    @Test fun failedResetDuringEditRestoresBothOriginals() = bucketScenario {
         var disk: Availability<Int> = Available(9)
         val entered = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
@@ -21,7 +21,7 @@ class OrderingTest {
                 release.await()
                 error("rejected")
             } },
-        )
+        ).tested(::Mapped)
         bucket.load()
         disk = Available(8)
         val edit = async { runCatching { bucket.mutations(12) } }
@@ -35,7 +35,7 @@ class OrderingTest {
         assertEquals(9, bucket.value.get())
     }
 
-    @Test fun cancelledResetRestoresStorageAndCursor() = scenario {
+    @Test fun cancelledResetRestoresStorageAndCursor() = bucketScenario {
         var disk: Availability<List<Int>> = Unavailable
         val clearing = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
@@ -51,7 +51,7 @@ class OrderingTest {
                 writes += disk
                 disk
             },
-        )
+        ).tested(::Mapped)
         bucket.load()
         val reset = launch { bucket.reset() }
         clearing.await()
@@ -67,14 +67,14 @@ class OrderingTest {
         assertEquals(listOf(1, 2), bucket.value.get())
     }
 
-    @Test fun automaticMissJoinsAnAlreadyFailedForcedRefresh() = scenario {
+    @Test fun automaticMissJoinsAnAlreadyFailedForcedRefresh() = bucketScenario {
         val reading = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
         var calls = 0
         val bucket = Bucket(
             local = LocalSource.read({ reading.complete(Unit); release.await(); Unavailable }) { it.payload },
             remote = RemoteSource.snapshot<Int> { calls++; error("offline") },
-        )
+        ).tested(::Mapped)
         val auto = async { bucket.load() }
         reading.await()
         bucket.load(LoadPolicy.Remote)
@@ -85,14 +85,14 @@ class OrderingTest {
         assertEquals(1, calls)
     }
 
-    @Test fun optimisticEditUsesTheResultOfAnAlreadyReservedWrite() = scenario {
+    @Test fun optimisticEditUsesTheResultOfAnAlreadyReservedWrite() = bucketScenario {
         val writing = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
         val bucket = Bucket(
             remote = RemoteSource.snapshot { 5 },
             local = LocalSource.read({ Unavailable }) { writing.complete(Unit); release.await(); it.payload },
             mutations = { updateValue { old, delta: Int -> old + delta } },
-        )
+        ).tested(::Mapped)
         val load = async { bucket.load() }
         writing.await()
         val mutation = async(start = CoroutineStart.UNDISPATCHED) { bucket.mutations(2) }
@@ -103,11 +103,11 @@ class OrderingTest {
         assertEquals(7, bucket.value.get())
     }
 
-    @Test fun sharedRefreshSurvivesCallerCancellation() = scenario {
+    @Test fun sharedRefreshSurvivesCallerCancellation() = bucketScenario {
         val entered = CompletableDeferred<Unit>()
         val reply = CompletableDeferred<Int>()
         var calls = 0
-        val bucket = Bucket(remote = RemoteSource.snapshot { calls++; entered.complete(Unit); reply.await() })
+        val bucket = Bucket(remote = RemoteSource.snapshot { calls++; entered.complete(Unit); reply.await() }).tested(::Mapped)
         val first = launch { bucket.load() }
         entered.await()
         val second = async(start = CoroutineStart.UNDISPATCHED) { bucket.load(LoadPolicy.Remote) }
@@ -123,7 +123,7 @@ class OrderingTest {
         assertEquals(4, bucket.value.get())
     }
 
-    @Test fun onlyAutomaticWaitsForValidationAfterSharedRead() = scenario {
+    @Test fun onlyAutomaticWaitsForValidationAfterSharedRead() = bucketScenario {
         val entered = CompletableDeferred<Unit>()
         val disk = CompletableDeferred<Int>()
         val remote = CompletableDeferred<Int>()
@@ -131,7 +131,7 @@ class OrderingTest {
         val bucket = Bucket(
             local = LocalSource.read({ reads++; entered.complete(Unit); Available(disk.await()) }) { it.payload },
             remote = RemoteSource.snapshot(kotlin.time.Duration.ZERO) { remote.await() },
-        )
+        ).tested(::Mapped)
         val local = async { bucket.load(LoadPolicy.Local) }
         entered.await()
         val automatic = async(start = CoroutineStart.UNDISPATCHED) { bucket.load() }
@@ -145,13 +145,13 @@ class OrderingTest {
         assertEquals(1, reads)
     }
 
-    @Test fun localCanPublishWhileRemoteIsInFlight() = scenario {
+    @Test fun localCanPublishWhileRemoteIsInFlight() = bucketScenario {
         val entered = CompletableDeferred<Unit>()
         val remote = CompletableDeferred<Int>()
         val bucket = Bucket(
             local = LocalSource.read({ Available(1) }) { it.payload },
             remote = RemoteSource.snapshot { entered.complete(Unit); remote.await() },
-        )
+        ).tested(::Mapped)
         val load = async { bucket.load(LoadPolicy.Remote) }
         entered.await()
         bucket.load(LoadPolicy.Local)
@@ -162,14 +162,14 @@ class OrderingTest {
         assertEquals(4, bucket.value.get())
     }
 
-    @Test fun forcedRefreshDuringCommitWaitsAndUsesItsOwnResult() = scenario {
+    @Test fun forcedRefreshDuringCommitWaitsAndUsesItsOwnResult() = bucketScenario {
         val writing = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
         var requests = 0
         val bucket = Bucket(
             local = LocalSource.read({ Unavailable }) { writing.complete(Unit); release.await(); it.payload },
             remote = RemoteSource.snapshot { ++requests },
-        )
+        ).tested(::Mapped)
         val first = async { bucket.load() }
         writing.await()
         val second = async(start = CoroutineStart.UNDISPATCHED) { bucket.load(LoadPolicy.Remote) }
@@ -180,7 +180,7 @@ class OrderingTest {
         assertEquals(2, bucket.value.get())
     }
 
-    @Test fun pageJoinsThroughCommitAndRefreshSupersedesFetchingPage() = scenario {
+    @Test fun pageJoinsThroughCommitAndRefreshSupersedesFetchingPage() = bucketScenario {
         val writing = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
         val next = CompletableDeferred<Unit>()
@@ -194,7 +194,7 @@ class OrderingTest {
                 if (it is PaginatedLocalWrite.NextPage) { writing.complete(Unit); release.await() }
                 it.payload
             },
-        )
+        ).tested(::Mapped)
         bucket.load()
         val page = async { bucket.loadNext() }
         writing.await()
@@ -213,7 +213,7 @@ class OrderingTest {
         assertNull(bucket.error)
     }
 
-    @Test fun resetRevokesQueuedAndLateEdits() = scenario {
+    @Test fun resetRevokesQueuedAndLateEdits() = bucketScenario {
         val started = CompletableDeferred<Unit>()
         val reply = CompletableDeferred<Unit>()
         val planned = mutableListOf<Int>()
@@ -223,7 +223,7 @@ class OrderingTest {
                 reply.await()
                 MutationConfirmation.updated(10)
             }
-        }
+        }.tested(::Mapped)
         val first = async { bucket.mutations(1) }
         started.await()
         val second = async(start = CoroutineStart.UNDISPATCHED) { bucket.mutations(2) }
@@ -235,7 +235,7 @@ class OrderingTest {
         assertFalse(bucket.isLoaded)
     }
 
-    @Test fun overlappingResetsInheritErrorSnapshotAndCursor() = scenario {
+    @Test fun overlappingResetsInheritErrorSnapshotAndCursor() = bucketScenario {
         val reading = CompletableDeferred<Unit>()
         var reads = 0
         var loads = 0
@@ -248,7 +248,7 @@ class OrderingTest {
                 if (++reads == 1) { reading.complete(Unit); awaitCancellation() }
                 Available(listOf(1))
             }) { check(it !is PaginatedLocalWrite.Reset); it.payload },
-        )
+        ).tested(::Mapped)
         bucket.load(LoadPolicy.Remote)
         bucket.load(LoadPolicy.Remote)
         val first = async { bucket.reset() }

@@ -8,8 +8,8 @@ import kotlin.test.*
 class ObservationTest {
     private fun counter() = Bucket(LocalSource.memory(0)) { update { _, n: Int -> Available(n) } }
 
-    @Test fun slowCollectorsBufferEveryPublishedUpdateIndependently() = scenario {
-        val bucket = counter()
+    @Test fun slowCollectorsBufferEveryPublishedUpdateIndependently() = bucketScenario {
+        val bucket = counter().tested(::Mapped)
         Composition(Input(bucket)) { it }.use { derived ->
             val resume = CompletableDeferred<Unit>()
             val readers = listOf(bucket.updates, derived.updates, derived.updates).map { stream ->
@@ -27,27 +27,44 @@ class ObservationTest {
         }
     }
 
-    @Test fun storageOwnsEqualInstancesWithoutRepeatingEqualSnapshots() = scenario {
+    @Test fun storageOwnsEqualInstancesWithoutRepeatingEqualSnapshots() = bucketScenario {
         data class Record(val id: Int)
+        val optimistic = Record(2)
         val committed = Record(2)
+        val writing = CompletableDeferred<Unit>()
+        val finish = CompletableDeferred<Unit>()
         val bucket = Bucket(
-            local = LocalSource.read({ Available(Record(1)) }) { Available(committed) },
+            local = LocalSource.read({ Available(Record(1)) }) {
+                writing.complete(Unit)
+                finish.await()
+                Available(committed)
+            },
             mutations = { update { _, record: Record -> Available(record) } },
-        )
+        ).tested(::Mapped)
         bucket.load()
-        val seen = mutableListOf<Int>()
-        val observer = launch(Dispatchers.Unconfined) { bucket.snapshots.collect { seen += it.value.get().id } }
-        bucket.mutations(Record(2))
+        val seen = listOf(bucket.snapshots, bucket.updates).map { stream ->
+            val records = mutableListOf<Record>()
+            val observer = launch(Dispatchers.Unconfined) { stream.collect { records += it.value.get() } }
+            observer to records
+        }
+        val edit = launch { bucket.mutations(optimistic) }
+        writing.await()
+        assertSame(optimistic, bucket.value.get())
+        finish.complete(Unit)
+        edit.join()
         assertSame(committed, bucket.value.get())
         assertSame(committed, bucket.snapshots.first().value.get())
         assertSame(committed, bucket.updates.first().value.get())
         assertSame(committed, bucket.snapshots.replayCache.single().value.get())
-        observer.cancelAndJoin()
-        assertEquals(listOf(1, 2), seen)
+        for ((observer, records) in seen) {
+            observer.cancelAndJoin()
+            assertEquals(listOf(Record(1), optimistic), records)
+            assertSame(optimistic, records.last())
+        }
     }
 
-    @Test fun initialIdleIsSilentAndLateSubscribersSkipHistoricalResets() = scenario {
-        val bucket = Bucket(LocalSource.memory<Int>()) { updateValue { _, n: Int -> n } }
+    @Test fun initialIdleIsSilentAndLateSubscribersSkipHistoricalResets() = bucketScenario {
+        val bucket = Bucket(LocalSource.memory<Int>()) { updateValue { _, n: Int -> n } }.tested(::Mapped)
         val events = mutableListOf<Update<Int>>()
         val observer = launch(Dispatchers.Unconfined) { bucket.updates.collect { events += it } }
         assertTrue(events.isEmpty())
@@ -55,7 +72,8 @@ class ObservationTest {
         assertTrue(events.isEmpty())
         observer.cancelAndJoin()
 
-        val active = counter()
+        val original = counter()
+        val active = original.tested(::Mapped)
         val first = async(start = CoroutineStart.UNDISPATCHED) { active.updates.take(2).toList() }
         active.mutations(0)
         active.reset()
@@ -63,14 +81,14 @@ class ObservationTest {
         assertEquals(Unavailable, active.snapshots.first().value)
         val late = async(start = CoroutineStart.UNDISPATCHED) { active.updates.first() }
         assertFalse(late.isCompleted)
-        active.close()
+        original.close()
         assertEquals(listOf(Update(Available(0)), Update()), first.await())
         late.cancelAndJoin()
     }
 
-    @Test fun resetAndFailureRemainSeparateWhenACollectorFallsBehind() = scenario {
+    @Test fun resetAndFailureRemainSeparateWhenACollectorFallsBehind() = bucketScenario {
         val error = IllegalStateException("offline")
-        val bucket = Bucket(remote = RemoteSource.snapshot<Int> { throw error }, local = LocalSource.memory(2))
+        val bucket = Bucket(remote = RemoteSource.snapshot<Int> { throw error }, local = LocalSource.memory(2)).tested(::Mapped)
         val active = async(start = CoroutineStart.UNDISPATCHED) { bucket.updates.take(3).toList() }
         bucket.reset()
         bucket.load()

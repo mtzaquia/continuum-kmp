@@ -6,7 +6,7 @@ import kotlinx.coroutines.flow.*
 import kotlin.test.*
 
 class SourceOrderingTest {
-    @Test fun retainingStoreDistinguishesResetExplicitRemovalAndPresentNull() = scenario {
+    @Test fun retainingStoreDistinguishesResetExplicitRemovalAndPresentNull() = bucketScenario {
         var disk: Availability<Int?> = Available(1)
         val bucket = Bucket(
             local = LocalSource.read({ disk }) { change ->
@@ -16,7 +16,7 @@ class SourceOrderingTest {
                 }
             },
             mutations = { update { _, value: Availability<Int?> -> value } },
-        )
+        ).tested(::Mapped)
         bucket.load()
         bucket.mutations(Available(null))
         assertEquals(Available(null), disk)
@@ -30,7 +30,7 @@ class SourceOrderingTest {
         assertFalse(bucket.isLoaded)
     }
 
-    @Test fun retainingResetUndoesAnUnconfirmedWriteBeforeResettingStorage() = scenario {
+    @Test fun retainingResetUndoesAnUnconfirmedWriteBeforeResettingStorage() = bucketScenario {
         var disk: Availability<Int> = Available(1)
         val writes = mutableListOf<LocalWrite<Int>>()
         val entered = CompletableDeferred<Unit>()
@@ -47,7 +47,7 @@ class SourceOrderingTest {
                 finish.await()
                 MutationConfirmation.Acknowledged
             } },
-        )
+        ).tested(::Mapped)
         bucket.load()
         val edit = async { bucket.mutations(2) }
         entered.await()
@@ -61,14 +61,14 @@ class SourceOrderingTest {
         assertEquals(1, bucket.value.get())
     }
 
-    @Test fun reservedRefreshHidesAnOlderLocalResultAndFencesReset() = scenario {
+    @Test fun reservedRefreshHidesAnOlderLocalResultAndFencesReset() = bucketScenario {
         val reading = CompletableDeferred<Unit>()
         val releaseRead = CompletableDeferred<Unit>()
         val writing = CompletableDeferred<Unit>()
         val releaseWrite = CompletableDeferred<Unit>()
         val writes = mutableListOf<Availability<Int>>()
         var disk: Availability<Int> = Available(9)
-        val bucket = Bucket(
+        val original = Bucket(
             remote = RemoteSource.snapshot { 1 },
             local = LocalSource.read({
                 reading.complete(Unit)
@@ -82,12 +82,13 @@ class SourceOrderingTest {
                 disk
             },
         )
+        val bucket = original.tested(::Mapped)
         val read = async { bucket.load(LoadPolicy.Local) }
         reading.await()
         val remote = async { bucket.load(LoadPolicy.Remote) }
         try {
             // The refresh reserves its commit before entering the serialized store.
-            while (!bucket.isCommitting()) yield()
+            while (!original.isCommitting()) yield()
             releaseRead.complete(Unit)
             writing.await()
             read.await()
@@ -106,7 +107,7 @@ class SourceOrderingTest {
         }
     }
 
-    @Test fun automaticLoadWaitsForPendingResetBeforeReadingDisk() = scenario {
+    @Test fun automaticLoadWaitsForPendingResetBeforeReadingDisk() = bucketScenario {
         var disk: Availability<Int> = Available(9)
         val clearing = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
@@ -117,7 +118,7 @@ class SourceOrderingTest {
                 disk = it.payload
                 it.payload
             },
-        )
+        ).tested(::Mapped)
         bucket.load()
         val reset = async { bucket.reset() }
         clearing.await()
@@ -129,7 +130,7 @@ class SourceOrderingTest {
         assertEquals(7, bucket.value.get())
     }
 
-    @Test fun sharedRefreshCommitsOnlyOncePerPartition() = scenario {
+    @Test fun sharedRefreshCommitsOnlyOncePerPartition() = bucketScenario {
         val start = List(2) { CompletableDeferred<Unit>() }
         val release = CompletableDeferred<Unit>()
         val calls = MutableStateFlow(0)
@@ -144,7 +145,7 @@ class SourceOrderingTest {
                 },
                 local = LocalSource.read({ Unavailable }) { writes.update { it + 1 }; it.payload },
             )
-        }
+        }.tested(::Mapped)
         val loads = List(16) { i ->
             async(start = CoroutineStart.UNDISPATCHED) { parts[i % 2].load(LoadPolicy.Remote) }
         }
@@ -157,15 +158,15 @@ class SourceOrderingTest {
         assertEquals(1, parts[1].value.get())
     }
 
-    @Test fun concurrentPartitionEditsDeriveFromLastCommittedValue() = scenario {
+    @Test fun concurrentPartitionEditsDeriveFromLastCommittedValue() = bucketScenario {
         val local = LocalSource.memory(0)
-        val parts = Partitioned { _: String -> Bucket(local) { update { it, delta: Int -> Available(it + delta) } } }
+        val parts = Partitioned { _: String -> Bucket(local) { update { it, delta: Int -> Available(it + delta) } } }.tested(::Mapped)
         List(32) { async(Dispatchers.Default) { parts["left"].mutations(1) } }.awaitAll()
         assertEquals(32, parts["left"].value.get())
         assertEquals(0, parts["right"].value.get())
     }
 
-    @Test fun cancelledQueuedMutationCannotPassItsPredecessorOrPublishAnEdit() = scenario {
+    @Test fun cancelledQueuedMutationCannotPassItsPredecessorOrPublishAnEdit() = bucketScenario {
         val release = CompletableDeferred<Unit>()
         val entered = CompletableDeferred<Unit>()
         val operations = mutableListOf<Int>()
@@ -174,7 +175,7 @@ class SourceOrderingTest {
                 if (delta == 1) { entered.complete(Unit); release.await() }
                 MutationConfirmation.Acknowledged
             }
-        }
+        }.tested(::Mapped)
         val first = async { bucket.mutations(1) }
         entered.await()
         val second = launch(start = CoroutineStart.UNDISPATCHED) { bucket.mutations(2) }
@@ -189,7 +190,7 @@ class SourceOrderingTest {
         assertEquals(4, bucket.value.get())
     }
 
-    @Test fun mutationSupersedesPageAndKeepsCursorForRetry() = scenario {
+    @Test fun mutationSupersedesPageAndKeepsCursorForRetry() = bucketScenario {
         val started = CompletableDeferred<Unit>()
         val bucket = Bucket(
             remote = RemoteSource.initial(first = { Page(listOf(2), 1) }) { cursor ->
@@ -197,7 +198,7 @@ class SourceOrderingTest {
                 Page(listOf(cursor), null)
             },
             mutations = { update { _, value: Int -> Available(listOf(value)) } },
-        )
+        ).tested(::Mapped)
         bucket.load()
         val pending = async { bucket.loadNext() }
         started.await()
@@ -208,13 +209,14 @@ class SourceOrderingTest {
         assertEquals(listOf(20, 1), bucket.value.get())
     }
 
-    @Test fun invalidationCancelsActiveFetchButKeepsItsObservers() = scenario {
+    @Test fun invalidationCancelsActiveFetchButKeepsItsObservers() = bucketScenario {
         val events = MutableSharedFlow<Unit>()
         val started = CompletableDeferred<Unit>()
-        val bucket = Bucket(
+        val original = Bucket(
             remote = RemoteSource.snapshot { if (started.complete(Unit)) awaitCancellation(); 3 },
             local = LocalSource.memory(1, events),
         )
+        val bucket = original.tested(::Mapped)
         val updates = async(start = CoroutineStart.UNDISPATCHED) { bucket.updates.take(3).toList() }
         val load = async { bucket.load(LoadPolicy.Remote) }
         started.await()
@@ -222,10 +224,10 @@ class SourceOrderingTest {
         load.await()
         bucket.load()
         assertEquals(listOf(Update(Available(1)), Update(), Update(Available(3))), updates.await())
-        bucket.close()
+        original.close()
     }
 
-    @Test fun storeCanPersistAvailableNullAndRejectAnInconsistentClear() = scenario {
+    @Test fun storeCanPersistAvailableNullAndRejectAnInconsistentClear() = bucketScenario {
         var disk: Availability<String?> = Unavailable
         var inconsistent = true
         val bucket = Bucket(
@@ -233,7 +235,7 @@ class SourceOrderingTest {
             local = LocalSource.read({ disk }) {
                 if (inconsistent && it is LocalWrite.Reset) Available(null) else it.payload.also { disk = it }
             },
-        )
+        ).tested(::Mapped)
         bucket.load()
         assertNull(disk.get())
         val resetter: Resetting = bucket

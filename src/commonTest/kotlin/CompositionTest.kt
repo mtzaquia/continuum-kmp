@@ -6,8 +6,8 @@ import kotlinx.coroutines.flow.*
 import kotlin.test.*
 
 class CompositionTest {
-    @Test fun combinedInputsReuseTheLatestValueOnEitherSide() = scenario {
-        val count = Bucket(LocalSource.memory(1)) { updateValue { _, value: Int -> value } }
+    @Test fun combinedInputsReuseTheLatestValueOnEitherSide() = bucketScenario {
+        val count = Bucket(LocalSource.memory(1)) { updateValue { _, value: Int -> value } }.tested(::Mapped)
         val label = MutableStateFlow("new")
         Composition(count.combine(Input(label))) { (n, text) -> "$n $text" }.use { summary ->
             assertEquals("1 new", summary.value.get())
@@ -22,12 +22,12 @@ class CompositionTest {
         }
     }
 
-    @Test fun sourcesExposeLoadingObservationAndIndexedLookup() = scenario {
+    @Test fun sourcesExposeLoadingObservationAndIndexedLookup() = bucketScenario {
         val pages = RemoteSource.initial(
             first = { Page(IdentifiedList(listOf("one"), String::length), 2) },
             next = { Page(IdentifiedList(listOf("xx"), String::length), null) },
         )
-        val bucket = Bucket(pages) { updateItem({ id: Int -> id }) { item, _ -> item.uppercase() } }
+        val bucket = Bucket(pages) { updateItem({ id: Int -> id }) { item, _ -> item.uppercase() } }.tested(::Mapped)
         suspend fun <Feed> exercise(view: Feed)
             where Feed : Source<IdentifiedList<Int, String>>, Feed : Paginating,
                   Feed : RemoteLoading, Feed : Mutating<Mutation<Int, Unit>> {
@@ -52,12 +52,12 @@ class CompositionTest {
         exercise(bucket)
     }
 
-    @Test fun customSourceReceivesAutomaticLoadsUnlessExplicitlyAdapted() = scenario {
+    @Test fun customSourceReceivesAutomaticLoadsUnlessExplicitlyAdapted() = bucketScenario {
         for (policy in CompositionLoadPolicy.entries) {
             val bucket = Bucket(
                 local = LocalSource.memory(1),
                 remote = RemoteSource.snapshot { 2 },
-            )
+            ).tested(::Mapped)
             var calls = 0
             val policies = mutableListOf<CompositionLoadPolicy>()
             val custom = object : Source<Int> by bucket {
@@ -101,10 +101,10 @@ class CompositionTest {
         }
     }
 
-    @Test fun requiredOptionalAndStateInputsRecomputeWithoutLoading() = scenario {
+    @Test fun requiredOptionalAndStateInputsRecomputeWithoutLoading() = bucketScenario {
         val currency = MutableStateFlow("EUR")
-        val profile = Bucket(LocalSource.memory("me"))
-        val nickname = Bucket<String?>()
+        val profile = Bucket(LocalSource.memory("me")).tested(::Mapped)
+        val nickname = Bucket<String?>().tested(::Mapped)
         Composition(profile, nickname.optional(), Input(currency)) { name, nick, code ->
             "${nick ?: name} $code"
         }.use { result ->
@@ -116,8 +116,8 @@ class CompositionTest {
         }
     }
 
-    @Test fun requiredAvailableNullCanTransform() = scenario {
-        val bucket = Bucket(LocalSource.memory<String?>(initialValue = null))
+    @Test fun requiredAvailableNullCanTransform() = bucketScenario {
+        val bucket = Bucket(LocalSource.memory<String?>(initialValue = null)).tested(::Mapped)
         Composition(Input(bucket)) { it ?: "anonymous" }.use {
             assertEquals("anonymous", it.value.get())
         }
@@ -142,11 +142,11 @@ class CompositionTest {
         }
     }
 
-    @Test fun loadFailureKeepsDerivedValueAndNestedErrorsAreFlattened() = scenario {
+    @Test fun loadFailureKeepsDerivedValueAndNestedErrorsAreFlattened() = bucketScenario {
         val bucket = Bucket(
             remote = RemoteSource.snapshot<Int> { error("offline") },
             local = LocalSource.memory(4),
-        )
+        ).tested(::Mapped)
         var mappings = 0
         Composition(Input(bucket), mapFailures = { mappings++; IllegalArgumentException("mapped") }) { it + 1 }.use { child ->
             Composition(Input(child)) { it * 2 }.use { parent ->
@@ -160,11 +160,11 @@ class CompositionTest {
         }
     }
 
-    @Test fun transformFailureFollowsSourceErrorsAndDoesNotMutateSource() = scenario {
+    @Test fun transformFailureFollowsSourceErrorsAndDoesNotMutateSource() = bucketScenario {
         val bucket = Bucket(
             remote = RemoteSource.snapshot<String> { error("offline") },
             local = LocalSource.memory("cached"),
-        )
+        ).tested(::Mapped)
         Composition(Input(bucket)) { check(it.isEmpty()) { "invalid" }; it }.use {
             it.load(CompositionLoadPolicy.RemoteWhenAvailable)
             assertFalse(it.isLoaded)
@@ -173,9 +173,9 @@ class CompositionTest {
         }
     }
 
-    @Test fun observeOnlyInputDoesNotTriggerLoad() = scenario {
+    @Test fun observeOnlyInputDoesNotTriggerLoad() = bucketScenario {
         var requests = 0
-        val bucket = Bucket(remote = RemoteSource.snapshot { ++requests })
+        val bucket = Bucket(remote = RemoteSource.snapshot { ++requests }).tested(::Mapped)
         Composition(Input(bucket, loads = false).optional()) { it ?: 0 }.use {
             it.load()
             assertEquals(0, requests)
@@ -184,10 +184,10 @@ class CompositionTest {
         }
     }
 
-    @Test fun relationshipsShareIdsRetryFailuresAndInvalidateEqualRefreshes() = scenario {
+    @Test fun relationshipsShareIdsRetryFailuresAndInvalidateEqualRefreshes() = bucketScenario {
         val owner = CoroutineScope(coroutineContext + SupervisorJob())
         try {
-            val root = Bucket(remote = RemoteSource.snapshot { listOf(1, 2, 1) })
+            val root = Bucket(remote = RemoteSource.snapshot { listOf(1, 2, 1) }).tested(::Mapped)
             val calls = mutableListOf<Int>()
             var fail = true
             val joined = root.resolving(owner, { it }) {

@@ -9,12 +9,12 @@ import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TestTimeSource
 
 class LoadParityTest {
-    @Test fun cancelledLocalReadLeavesIdleWithoutRemoteFallback() = scenario {
+    @Test fun cancelledLocalReadLeavesIdleWithoutRemoteFallback() = bucketScenario {
         var fetches = 0
         val bucket = Bucket(
             local = LocalSource.read<Int>({ throw CancellationException("read") }) { it.payload },
             remote = RemoteSource.snapshot { ++fetches },
-        )
+        ).tested(::Mapped)
         val updates = mutableListOf<Update<Int>>()
         val watcher = launch(Dispatchers.Unconfined) { bucket.updates.collect { updates += it } }
         bucket.load()
@@ -25,7 +25,7 @@ class LoadParityTest {
         assertFalse(bucket.isLoading)
     }
 
-    @Test fun cancelledFetchOrWriteLeavesValueAndPreviousErrorUntouched() = scenario {
+    @Test fun cancelledFetchOrWriteLeavesValueAndPreviousErrorUntouched() = bucketScenario {
         for (duringWrite in listOf(false, true)) for (priorFailure in listOf(false, true)) {
             val problem = IllegalStateException("refresh")
             var requests = 0
@@ -37,7 +37,7 @@ class LoadParityTest {
                     if (!duringWrite) throw CancellationException("fetch")
                     2
                 },
-            )
+            ).tested(::Mapped)
             bucket.load(LoadPolicy.Local)
             if (priorFailure) bucket.load(LoadPolicy.Remote)
             val before = Update(Available(1), if (priorFailure) problem else null)
@@ -58,7 +58,7 @@ class LoadParityTest {
         }
     }
 
-    @Test fun cancelledValidationLeavesTheCacheHitAvailableForRetry() = scenario {
+    @Test fun cancelledValidationLeavesTheCacheHitAvailableForRetry() = bucketScenario {
         var requests = 0
         val bucket = Bucket(
             local = LocalSource.read({ Available(1) }) { it.payload },
@@ -66,14 +66,14 @@ class LoadParityTest {
                 if (++requests == 1) currentCoroutineContext().cancel()
                 2
             },
-        )
+        ).tested(::Mapped)
         bucket.load()
         assertEquals(Update(Available(1)), bucket.snapshots.value)
         bucket.load()
         assertEquals(Update(Available(2)), bucket.snapshots.value)
     }
 
-    @Test fun cancelledCallerReturnsBeforeSharedSnapshotWorkSettles() = scenario {
+    @Test fun cancelledCallerReturnsBeforeSharedSnapshotWorkSettles() = bucketScenario {
         for (policy in listOf(LoadPolicy.Local, LoadPolicy.Remote, LoadPolicy.Automatic)) {
             val entered = CompletableDeferred<Unit>()
             val release = CompletableDeferred<Int>()
@@ -86,7 +86,7 @@ class LoadParityTest {
                 remote = RemoteSource.snapshot(Duration.ZERO) {
                     if (policy == LoadPolicy.Remote) waitForValue() else 8
                 },
-            )
+            ).tested(::Mapped)
             var returned = false
             val caller = launch {
                 bucket.load(policy)
@@ -107,7 +107,7 @@ class LoadParityTest {
         }
     }
 
-    @Test fun onlyRemainingPageWaiterReceivesSharedQueryFailure() = scenario {
+    @Test fun onlyRemainingPageWaiterReceivesSharedQueryFailure() = bucketScenario {
         val started = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
         var calls = 0
@@ -119,7 +119,7 @@ class LoadParityTest {
                 throw error
             }
             Page(listOf(it), null)
-        })
+        }).tested(::Mapped)
         bucket.load()
         val first = async { runCatching { bucket.loadNext() } }
         started.await()
@@ -141,14 +141,14 @@ class LoadParityTest {
         assertEquals(listOf(1, 2), bucket.value.get())
     }
 
-    @Test fun cancelledPageWaitingForFirstLoadNeverFetchesNextPage() = scenario {
+    @Test fun cancelledPageWaitingForFirstLoadNeverFetchesNextPage() = bucketScenario {
         val started = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
         var pages = 0
         val bucket = Bucket(remote = RemoteSource.initial(
             first = { started.complete(Unit); release.await(); Page(listOf(1), 2) },
             next = { pages++; Page(listOf(it), null) },
-        ))
+        )).tested(::Mapped)
         val first = async { bucket.load() }
         started.await()
         val page = launch(start = CoroutineStart.UNDISPATCHED) { bucket.loadNext() }
@@ -161,14 +161,14 @@ class LoadParityTest {
         assertTrue(bucket.pagination.hasNextPage)
     }
 
-    @Test fun cancellingActiveCommitWaitAndQueuedRefreshKeepsTheOriginalWrite() = scenario {
+    @Test fun cancellingActiveCommitWaitAndQueuedRefreshKeepsTheOriginalWrite() = bucketScenario {
         val writing = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
         var requests = 0
         val bucket = Bucket(
             local = LocalSource.read({ Unavailable }) { writing.complete(Unit); release.await(); it.payload },
             remote = RemoteSource.snapshot { ++requests },
-        )
+        ).tested(::Mapped)
         val first = launch { bucket.load(LoadPolicy.Remote) }
         writing.await()
         val queued = launch(start = CoroutineStart.UNDISPATCHED) { bucket.load(LoadPolicy.Remote) }
@@ -183,7 +183,7 @@ class LoadParityTest {
         assertEquals(1, bucket.value.get())
     }
 
-    @Test fun cancelledLoadsQueuedBehindMutationNeverStart() = scenario {
+    @Test fun cancelledLoadsQueuedBehindMutationNeverStart() = bucketScenario {
         val editing = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
         var loads = 0
@@ -198,7 +198,7 @@ class LoadParityTest {
                 release.await()
                 MutationConfirmation.Acknowledged
             }
-        }
+        }.tested(::Mapped)
         bucket.load()
         val mutation = async { bucket.mutations(Unit) }
         editing.await()
@@ -215,14 +215,14 @@ class LoadParityTest {
         assertEquals(listOf(1, 3), bucket.value.get())
     }
 
-    @Test fun cachedValidationIsOneLoadingIntervalIncludingPublication() = scenario {
+    @Test fun cachedValidationIsOneLoadingIntervalIncludingPublication() = bucketScenario {
         for (miss in listOf(false, true)) {
             val reply = CompletableDeferred<Int>()
             val fetching = CompletableDeferred<Unit>()
             val bucket = Bucket(
                 remote = RemoteSource.snapshot(Duration.ZERO) { fetching.complete(Unit); reply.await() },
                 local = LocalSource.read({ if (miss) Unavailable else Available(1) }) { it.payload },
-            )
+            ).tested(::Mapped)
             val progress = mutableListOf<Pair<Boolean, Availability<Int>>>()
             val watcher = launch(Dispatchers.Unconfined) { bucket.loading.collect { progress += it to bucket.value } }
             val loading = async { bucket.load() }
@@ -238,13 +238,13 @@ class LoadParityTest {
         }
     }
 
-    @Test fun failedValidationKeepsHitAndRetriesRemoteWithoutAnotherRead() = scenario {
+    @Test fun failedValidationKeepsHitAndRetriesRemoteWithoutAnotherRead() = bucketScenario {
         var requests = 0
         var reads = 0
         val bucket = Bucket(
             remote = RemoteSource.snapshot(Duration.ZERO) { check(++requests != 1); requests },
             local = LocalSource.read({ reads++; Available(0) }) { it.payload },
-        )
+        ).tested(::Mapped)
         bucket.load()
         assertEquals(0, bucket.value.get())
         assertNotNull(bucket.error)
@@ -255,9 +255,9 @@ class LoadParityTest {
         assertEquals(1, reads)
     }
 
-    @Test fun failedLocalReadPreservesFreshValueAndRetryClearsOnlyLocalError() = scenario {
+    @Test fun failedLocalReadPreservesFreshValueAndRetryClearsOnlyLocalError() = bucketScenario {
         var disk: Int? = 1
-        val bucket = Bucket(LocalSource.read({ Available(checkNotNull(disk)) }) { it.payload })
+        val bucket = Bucket(LocalSource.read({ Available(checkNotNull(disk)) }) { it.payload }).tested(::Mapped)
         bucket.load()
         disk = null
         bucket.load(LoadPolicy.Local)
@@ -269,16 +269,17 @@ class LoadParityTest {
         assertEquals(Update(Available(2)), bucket.snapshots.value)
     }
 
-    @Test fun validationClockStartsAfterCommitAndFailedRefreshDoesNotRenewIt() = scenario {
+    @Test fun validationClockStartsAfterCommitAndFailedRefreshDoesNotRenewIt() = bucketScenario {
         val time = TestTimeSource()
         val writing = CompletableDeferred<Unit>()
         val finish = CompletableDeferred<Unit>()
         var calls = 0
-        val bucket = Bucket(
+        val original = Bucket(
             remote = RemoteSource.snapshot(10.seconds) { check(++calls != 2); calls },
             local = LocalSource.read({ Unavailable }) { writing.complete(Unit); finish.await(); it.payload },
         )
-        bucket.clock = time
+        val bucket = original.tested(::Mapped)
+        original.clock = time
         val first = async { bucket.load() }
         writing.await()
         time += 20.seconds
@@ -294,14 +295,15 @@ class LoadParityTest {
         assertEquals(Update(Available(3)), bucket.snapshots.value)
     }
 
-    @Test fun localHitPreservesCursorAndMissClearsValidation() = scenario {
+    @Test fun localHitPreservesCursorAndMissClearsValidation() = bucketScenario {
         var disk: Availability<Int> = Unavailable
         var calls = 0
-        val bucket = Bucket(
+        val original = Bucket(
             remote = RemoteSource.initial({ Page(++calls, 7) }, staleAfter = 10.seconds) { Page(it) },
             local = PaginatedLocalSource.read({ disk }) { disk = it.payload; disk },
         )
-        bucket.clock = TestTimeSource()
+        val bucket = original.tested(::Mapped)
+        original.clock = TestTimeSource()
         bucket.load()
         disk = Available(42)
         bucket.load(LoadPolicy.Local)
@@ -318,7 +320,7 @@ class LoadParityTest {
         assertEquals(2, bucket.value.get())
     }
 
-    @Test fun seededOrFailedLoadsNeverCreateACursor() = scenario {
+    @Test fun seededOrFailedLoadsNeverCreateACursor() = bucketScenario {
         for (seed in listOf(Unavailable, Available(emptyList<Int>()))) {
             for (fail in listOf(false, true)) {
                 val bucket = Bucket(
@@ -327,7 +329,7 @@ class LoadParityTest {
                         next = { Page(listOf(it), null) },
                     ),
                     local = PaginatedLocalSource.list(seed),
-                )
+                ).tested(::Mapped)
                 if (fail) bucket.load(LoadPolicy.Remote)
                 val before = bucket.snapshots.value
                 assertFailsWith<InitialPageNotLoaded> { bucket.loadNext() }
@@ -338,7 +340,7 @@ class LoadParityTest {
         }
     }
 
-    @Test fun pageProtectsBaseFromEarlierReadAndLaterReadSurvivingFailure() = scenario {
+    @Test fun pageProtectsBaseFromEarlierReadAndLaterReadSurvivingFailure() = bucketScenario {
         for (readFirst in listOf(false, true)) {
             val reading = CompletableDeferred<Unit>()
             val paging = CompletableDeferred<Unit>()
@@ -360,7 +362,7 @@ class LoadParityTest {
                     disk = if (change is PaginatedLocalWrite.NextPage) disk + change.value else change.payload.get()
                     Available(disk)
                 },
-            )
+            ).tested(::Mapped)
             bucket.load(LoadPolicy.Remote)
             val read = async(start = CoroutineStart.LAZY) { bucket.load(LoadPolicy.Local) }
             if (readFirst) { read.start(); reading.await() }
@@ -387,7 +389,7 @@ class LoadParityTest {
         }
     }
 
-    @Test fun pageWaitsForInitialSnapshotAndSurvivesAllWaitersCancelling() = scenario {
+    @Test fun pageWaitsForInitialSnapshotAndSurvivesAllWaitersCancelling() = bucketScenario {
         val starting = CompletableDeferred<Unit>()
         val initial = CompletableDeferred<Unit>()
         val paging = CompletableDeferred<Unit>()
@@ -396,7 +398,7 @@ class LoadParityTest {
         val bucket = Bucket(remote = RemoteSource.initial(
             first = { starting.complete(Unit); initial.await(); Page(listOf(1), 2) },
             next = { pages++; paging.complete(Unit); release.await(); Page(listOf(it), null) },
-        ))
+        )).tested(::Mapped)
         val first = async { bucket.load() }
         starting.await()
         val readers = List(3) { launch(start = CoroutineStart.UNDISPATCHED) { bucket.loadNext() } }
@@ -414,14 +416,14 @@ class LoadParityTest {
         assertFalse(bucket.pagination.hasNextPage)
     }
 
-    @Test fun resetFencesSharedLocalAndRemoteSourcesTogether() = scenario {
+    @Test fun resetFencesSharedLocalAndRemoteSourcesTogether() = bucketScenario {
         val local = CompletableDeferred<Unit>()
         val network = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
         val bucket = Bucket(
             remote = RemoteSource.snapshot { network.complete(Unit); withContext(NonCancellable) { release.await() }; 5 },
             local = LocalSource.read({ if (local.complete(Unit)) awaitCancellation(); Available(1) }) { it.payload },
-        )
+        ).tested(::Mapped)
         val read = async { bucket.load(LoadPolicy.Local) }
         local.await()
         val refresh = async { bucket.load(LoadPolicy.Remote) }
@@ -433,11 +435,11 @@ class LoadParityTest {
         assertTrue(bucket.snapshots.value.idle)
     }
 
-    @Test fun partitionedStoresAndClocksAreIndependentEvenWithSharedSources() = scenario {
+    @Test fun partitionedStoresAndClocksAreIndependentEvenWithSharedSources() = bucketScenario {
         val time = TestTimeSource()
         var calls = 0
         val source = RemoteSource.initial({ Page(listOf(++calls), 7) }, staleAfter = 10.seconds) { Page(listOf(it)) }
-        val partitions = Partitioned { _: String -> Bucket(source).apply { clock = time } }
+        val partitions = Partitioned { _: String -> Bucket(source).apply { clock = time } }.tested(::Mapped)
         val a = partitions["a"]
         val b = partitions["b"]
         a.load()

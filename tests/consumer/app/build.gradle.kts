@@ -13,5 +13,4 @@ android {
 dependencies {
     testImplementation("junit:junit:4.13.2")
     implementation(project(":network"))
-    implementation("io.github.mtzaquia:continuum:${property("continuumVersion")}")
 }

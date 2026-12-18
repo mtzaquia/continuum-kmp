@@ -16,6 +16,8 @@ Continuum publishes to a public Maven repository hosted on GitHub. Downloads req
 
 ### Gradle
 
+For [generated mutation calls](#generate-mutation-calls), apply the plugin in the module that defines the operations. For the runtime alone, follow the dependency instructions below. Both use the same Maven repository.
+
 Add the repository alongside your existing repositories in `settings.gradle.kts`.
 
 ```kotlin
@@ -47,6 +49,40 @@ kotlin {
     }
 }
 ```
+
+### Generate mutation calls
+
+The optional plugin adds the matching Continuum runtime and processor and applies KSP. Use it in the module that owns the mutation sets. The [example build](tests/consumer) uses Kotlin 2.5.0 and Android Gradle Plugin 9.4.1. The plugin brings Kotlin Gradle Plugin 2.5.0 and KSP 2.3.16 onto the build classpath.
+
+Keep the dependency repository above. Gradle looks up plugins separately, so add the same repository to `pluginManagement` at the top of `settings.gradle.kts`. Allow both groups so Gradle can find the plugin marker and its implementation.
+
+```kotlin
+pluginManagement {
+    repositories {
+        google()
+        mavenCentral()
+        gradlePluginPortal()
+        maven("https://raw.githubusercontent.com/mtzaquia/continuum-kmp/refs/heads/zaquia/maven") {
+            content {
+                includeGroup("io.github.mtzaquia.continuum")
+                includeGroup("io.github.mtzaquia")
+            }
+        }
+    }
+}
+```
+
+In the owning module's `build.gradle.kts`, add one line alongside your existing Kotlin or Android plugin. Omit the separate Continuum dependency in this module.
+
+```kotlin
+plugins {
+    id("io.github.mtzaquia.continuum") version "0.0.3-SNAPSHOT"
+}
+```
+
+Annotate the class with [`@MutationSet`](#typed-mutations). Use `commonMain` in a multiplatform module or `main` in a JVM or Android module. Other modules import the generated properties like ordinary Kotlin extensions. The plugin exposes Continuum through `api` for KMP, Android libraries and JVM modules with `java-library` applied first.
+
+For a local checkout, run `./gradlew publish` and point **both** repositories at the absolute path of `build/repo`. The [consumer settings](tests/consumer/settings.gradle.kts) do this with a relative path.
 
 ### Maven
 
@@ -264,13 +300,14 @@ Use `PaginatedLocalSource.read` for a custom page store. Handle `PaginatedLocalW
 
 ## Typed mutations
 
-Group operations in a class. The bucket constructs it once, and each [mutation](src/commonMain/kotlin/Mutation.kt) stays bound to that bucket. Declare one Kotlin extension property per public operation alongside the class. The same names work on the original bucket, a mapped view, a selected partition and a caller holding only `Mutating<PostEdits>`.
+Group operations in a class. The bucket constructs it once, and each [mutation](src/commonMain/kotlin/Mutation.kt) stays bound to that bucket. The [optional plugin](#generate-mutation-calls) generates an extension property for each visible operation. With the runtime alone, [declare the properties yourself](docs/direct-mutations.md#runtime-only). The same names work on the original bucket, a mapped view, a selected partition and a caller holding only `Mutating<PostEdits>`.
 
 See [migrating to direct calls](docs/direct-mutations.md) for existing code, wrappers and names that collide with bucket members.
 
 ```kotlin
 data class Rename(val id: Int, val title: String)
 
+@MutationSet
 class PostEdits(scope: RemoteMutationScope<IdentifiedList<Int, Post>>) {
     val create by scope.remote { draft: String -> api.create(draft) }
 
@@ -282,9 +319,6 @@ class PostEdits(scope: RemoteMutationScope<IdentifiedList<Int, Post>>) {
         MutationConfirmation.updated(saved, returning = saved.id)
     }
 }
-
-val Mutating<PostEdits>.create get() = mutation(PostEdits::create)
-val Mutating<PostEdits>.rename get() = mutation(PostEdits::rename)
 
 val editable = Bucket(pages, mutations = ::PostEdits)
 editable.load()
@@ -318,7 +352,7 @@ Operations on one bucket run in order, including the refresh after a successful 
 
 ## Map a bucket to a domain model
 
-The [shared module](tests/consumer/network/src/main/kotlin/Network.kt) owns `Repository.profile`, its loading and rename endpoints, and the `ProfileDTO` type. It also declares `val Mutating<ProfileEdits>.rename get() = mutation(ProfileEdits::rename)`. The [app](tests/consumer/app/src/main/kotlin/Screen.kt) imports `sample.rename` and keeps one [mapped view](src/commonMain/kotlin/Mapped.kt) and one adapted operation for the lifetime of the editor.
+The [shared module](tests/consumer/network/src/main/kotlin/Network.kt) owns `Repository.profile`, its loading and rename endpoints, and the `ProfileDTO` type. It annotates `ProfileEdits` with `@MutationSet` to generate `Mutating<ProfileEdits>.rename`. The [app](tests/consumer/app/src/main/kotlin/Screen.kt) imports `sample.rename` and keeps one [mapped view](src/commonMain/kotlin/Mapped.kt) and one adapted operation for the lifetime of the editor.
 
 ```kotlin
 data class Profile(val name: String)
@@ -419,11 +453,14 @@ Use the Gradle wrapper with JDK 21 or later and Android SDK 37. The iOS tasks re
 
 For runnable examples, see the [shared tests](src/commonTest/kotlin). The optional API check compiles [consumer code](tests/api/Accepted.kt) against the Android library with no access to internal declarations. It also checks that the compiler rejects every marked misuse in [Rejected.kt](tests/api/Rejected.kt).
 
-To verify the publication, build a file-based Maven repository in `build/repo`, then run the [standalone consumer](tests/consumer). Its JVM networking module and Android app depend on the same coordinates. Set `ANDROID_HOME` to your SDK for the standalone build.
+To verify the publication, build a file-based Maven repository in `build/repo`, then run the [standalone consumer](tests/consumer). Its JVM and multiplatform modules apply the plugin. The Android app imports the generated JVM extension through its dependency on the networking module. Set `ANDROID_HOME` to your SDK for the standalone build.
 
 ```sh
 ./gradlew publish
-./gradlew -p tests/consumer -PcontinuumVersion=0.0.3-SNAPSHOT :network:run :app:testDebugUnitTest :app:assembleDebug
+./gradlew -p tests/consumer -PcontinuumVersion=0.0.3-SNAPSHOT \
+  :network:run :app:testDebugUnitTest :app:assembleDebug \
+  :shared:jvmTest :shared:compileCommonMainKotlinMetadata :shared:assembleAndroidMain \
+  :shared:compileKotlinIosArm64 :shared:compileKotlinIosSimulatorArm64
 ```
 
 Pass `-PcontinuumRepo=<url>` to the second command to test a hosted repository. Use `./gradlew publishToMavenLocal` to install the modules for projects using `mavenLocal()`.

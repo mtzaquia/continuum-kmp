@@ -2,14 +2,29 @@
 
 Keep the mutation set and the `mutations = ::PostEdits` constructor argument. This checkout removes the `.mutations` property. A saved `Mutation<I, O>` still carries its original binding.
 
-## Declare each public name once
+## Generate direct calls
 
-In the module that defines [PostEdits](../README.md#typed-mutations), put these top-level properties in the same package as the set.
+Apply the [Continuum Gradle plugin](../README.md#generate-mutation-calls) in the module defining the mutation set. Add `@MutationSet` to the class and remove any handwritten extensions with the same names. The processor writes ordinary Kotlin properties into the class's package. For example, `PostEdits.create` produces an extension equivalent to the following.
+
+```kotlin
+val Mutating<PostEdits>.create: Mutation<String, Post>
+    get() = mutation { it.create }
+```
+
+Use a public or internal top-level class or a nested class without `inner`. The processor looks at declared public and internal `val` properties of type `Mutation<I, O>`, including delegated properties. The operation must be non-null. Its input and output types can be nullable. Internal declarations stay internal. Other fields and private helpers are ignored.
+
+The [multiplatform example](../tests/consumer/shared/src/commonMain/kotlin/Shared.kt) exercises generic sets, saved calls, partitions, mapped views and a `reset` edit. The [JVM library](../tests/consumer/network/src/main/kotlin/Network.kt) exports a generated `rename` that the Android app imports without applying the plugin.
+
+## Runtime only
+
+Skip the annotation and plugin. In the module that defines [PostEdits](../README.md#typed-mutations), put these top-level properties in the same package as the set.
 
 ```kotlin
 val Mutating<PostEdits>.create get() = mutation(PostEdits::create)
 val Mutating<PostEdits>.rename get() = mutation(PostEdits::rename)
 ```
+
+## Use the extensions
 
 [Import the extensions](https://kotlinlang.org/docs/extensions.html#extension-properties) in other packages. They select existing calls on the original bucket. The compiler checks the mutation set, input and output types. A read-only `Source<T>` has no mutation access.
 

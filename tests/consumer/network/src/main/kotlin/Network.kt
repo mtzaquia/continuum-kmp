@@ -6,6 +6,7 @@ import kotlinx.coroutines.runBlocking
 
 data class ProfileDTO(val name: String)
 
+@MutationSet
 class ProfileEdits internal constructor(
     scope: RemoteMutationScope<ProfileDTO>,
     save: suspend (String) -> ProfileDTO,
@@ -14,8 +15,6 @@ class ProfileEdits internal constructor(
         MutationConfirmation.updated(save(it))
     }
 }
-
-val Mutating<ProfileEdits>.rename get() = mutation(ProfileEdits::rename)
 
 class Repository : AutoCloseable {
     // Stand in for a server that normalizes names on write.

@@ -45,17 +45,21 @@ jobs:
           ref: zaquia/maven
           path: build/repo
 
-      - name: Stage publications and test JVM and Android consumers
+      - name: Stage publications and test JVM, Android and KMP consumers
         if: endsWith(env.VERSION, '-SNAPSHOT')
         run: |
           ./gradlew publish
-          ./gradlew -p tests/consumer -PcontinuumVersion="$VERSION" :network:run :app:testDebugUnitTest :app:assembleDebug
+          ./gradlew -p tests/consumer -PcontinuumVersion="$VERSION" \
+            :network:run :app:testDebugUnitTest :app:assembleDebug \
+            :shared:jvmTest :shared:compileCommonMainKotlinMetadata :shared:assembleAndroidMain \
+            :shared:compileKotlinIosArm64 :shared:compileKotlinIosSimulatorArm64
 
       - name: Publish only snapshot artifacts and Maven metadata
         if: endsWith(env.VERSION, '-SNAPSHOT')
         working-directory: build/repo
         run: |
-          for module in continuum continuum-android continuum-jvm continuum-iosarm64 continuum-iossimulatorarm64; do
+          for module in continuum continuum-android continuum-jvm continuum-iosarm64 continuum-iossimulatorarm64 \
+            continuum-ksp continuum-gradle-plugin continuum/io.github.mtzaquia.continuum.gradle.plugin; do
             dir="io/github/mtzaquia/$module"
             git add -- "$dir/$VERSION" "$dir"/maven-metadata.xml*
             if git diff --cached --quiet -- "$dir/$VERSION"; then

@@ -3,6 +3,7 @@ package com.mtzaquia.continuum
 import com.mtzaquia.continuum.Availability.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
+import kotlin.coroutines.ContinuationInterceptor
 import kotlin.test.*
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
@@ -25,10 +26,9 @@ class RelationshipParityTest {
         var loads = 0
         val base = Bucket(RemoteSource.snapshot { loads++; listOf("7", "7") })
         val posts = Mapped(base) { records -> records.map { Post(it.toInt()) } }
-        val lookups = mutableListOf<Int>()
+        val lookups = MutableStateFlow(emptyList<Int>())
         val authors = Input(posts).resolving(owner, Post::authorId) { id ->
-            lookups += id
-            lookups.size
+            lookups.updateAndGet { it + id }.size
         }
         Composition(base, authors) { records, pair ->
             records.size to pair.related.getValue(pair.root.first().authorId)
@@ -41,7 +41,7 @@ class RelationshipParityTest {
             assertEquals(2 to 1, rows.value.get())
             base.load(LoadPolicy.Remote)
             rows.snapshots.first { it.value == Available(2 to 2) }
-            assertEquals(listOf(7, 7), lookups)
+            assertEquals(listOf(7, 7), lookups.value)
             base.reset()
             rows.snapshots.first { it.idle }
             assertFalse(posts.isLoaded)
@@ -101,25 +101,46 @@ class RelationshipParityTest {
         }
     }
 
-    @Test fun firstErrorFollowsRootOrderEvenWhenLookupCompletionIsReversed() = relationships { owner ->
-        val ids = MutableStateFlow(listOf(2, 1, 2))
-        val first = CompletableDeferred<Unit>()
-        val second = CompletableDeferred<Unit>()
-        var calls = 0
-        val input = Input(ids).resolving(owner, { it }) {
-            calls++
-            if (it == 2) first.await() else second.complete(Unit)
-            error("missing $it")
+    @Test fun resolverRunsOnWorkersAndKeepsRootOrderAndDuplicates() = bucketRelationships { owner ->
+        assertNotSame(Dispatchers.Default, owner.coroutineContext[ContinuationInterceptor])
+        val calls = MutableStateFlow(emptyList<Int>())
+        val root = Bucket(LocalSource.memory(listOf(2, 1, 2))).tested(::Mapped)
+        val input = root.resolving(owner, { it }) { id ->
+            check(currentCoroutineContext()[ContinuationInterceptor] === Dispatchers.Default) { "Expected worker dispatcher" }
+            calls.update { it + id }
+            calls.first { it.size >= 2 }
+            check(currentCoroutineContext()[ContinuationInterceptor] === Dispatchers.Default) { "Expected worker dispatcher" }
+            id.toString()
+        }
+        Composition(input) { pair -> pair.root.map { pair.related.getValue(it) } }.use { rows ->
+            rows.load()
+            assertNull(rows.error)
+            assertEquals(listOf("2", "1", "2"), rows.value.get())
+            rows.load()
+            assertEquals(listOf(1, 2), calls.value.sorted())
+        }
+    }
+
+    @Test fun firstErrorFollowsRootOrderEvenWhenLookupCompletionIsReversed() = bucketRelationships { owner ->
+        val ids = Bucket(LocalSource.memory(listOf(2, 1, 2))) {
+            updateValue { _, next: List<Int> -> next }
+        }.tested(::Mapped)
+        val secondFailed = CompletableDeferred<Unit>()
+        val calls = MutableStateFlow(emptyList<Int>())
+        val input = ids.resolving(owner, { it }) { id ->
+            calls.update { it + id }
+            // The first ID waits until the second resolver has actually finished.
+            if (id == 2) secondFailed.await()
+            else currentCoroutineContext().job.invokeOnCompletion { secondFailed.complete(Unit) }
+            error("missing $id")
         }
         Composition(input) { it.root }.use { result ->
-            second.await()
-            first.complete(Unit)
             result.snapshots.first { it.error != null }
             assertEquals("missing 2", result.error?.message)
-            ids.value = listOf(1, 2)
+            ids.mutate(listOf(1, 2))
             result.snapshots.first { it.error?.message == "missing 1" }
-            assertEquals(2, calls)
-            ids.value = emptyList()
+            assertEquals(listOf(1, 2), calls.value.sorted())
+            ids.mutate(emptyList())
             result.snapshots.first { it.value == Available(emptyList<Int>()) }
             assertNull(result.error)
         }
@@ -149,20 +170,20 @@ class RelationshipParityTest {
     }
 
     @Test fun incompleteFailureIsNotRetriedByAJoiningLoad() = relationships { owner ->
-        val calls = mutableListOf<Int>()
+        val calls = MutableStateFlow(emptyList<Int>())
         val delayed = CompletableDeferred<Int>()
         val input = Input(MutableStateFlow(listOf(1, 2))).resolving(owner, { it }) {
-            calls += it
+            calls.update { ids -> ids + it }
             if (it == 1) error("failed")
             delayed.await()
         }
         Composition(input) { it.root }.use { rows ->
-            yield()
+            calls.first { it.size == 2 }
             assertNull(rows.error)
             val joining = async(start = CoroutineStart.UNDISPATCHED) { rows.load() }
             delayed.complete(2)
             joining.await()
-            assertEquals(listOf(1, 2), calls.sorted())
+            assertEquals(listOf(1, 2), calls.value.sorted())
             assertNotNull(rows.error)
         }
     }
@@ -170,20 +191,18 @@ class RelationshipParityTest {
     @Test fun sharedChildUsesOneRootFetchAndParallelLookupsForMissingIds() = bucketRelationships { owner ->
         var loads = 0
         val root = Bucket(remote = RemoteSource.snapshot { loads++; listOf(1, 2, 3, 2) }).tested(::Mapped)
-        val calls = mutableListOf<Int>()
+        val calls = MutableStateFlow(emptyList<Int>())
         val replies = listOf(2, 3).associateWith { CompletableDeferred<String>() }
-        val both = CompletableDeferred<Unit>()
         val input = Input(root).resolving(owner, { it }) {
             if (it == 1) "cached" else {
-                calls += it
-                if (calls.size == 2) both.complete(Unit)
+                calls.update { ids -> ids + it }
                 replies.getValue(it).await()
             }
         }
         Composition(input) { it }.use { child ->
             Composition(Input(child), Input(root)) { pair, ids -> pair.related.size + ids.size }.use { parent ->
                 val load = async { parent.load(CompositionLoadPolicy.RemoteWhenAvailable) }
-                both.await()
+                calls.first { it.size == 2 }
                 assertFalse(child.isLoaded)
                 assertTrue(child.isLoading)
                 replies.forEach { (key, result) -> result.complete(key.toString()) }
@@ -191,7 +210,7 @@ class RelationshipParityTest {
                 assertEquals(1, loads)
                 assertEquals(7, parent.value.get())
                 assertEquals("cached", child.value.get().related[1])
-                assertEquals(listOf(2, 3), calls.sorted())
+                assertEquals(listOf(2, 3), calls.value.sorted())
             }
         }
     }
@@ -201,13 +220,13 @@ class RelationshipParityTest {
         val root = Bucket(remote = RemoteSource.initial(
             first = { Page(listOf(1), 2) }, next = { pages++; Page(listOf(2, 3), null) },
         )).tested(::Mapped)
-        val calls = mutableListOf<Int>()
+        val calls = MutableStateFlow(emptyList<Int>())
         val retry = CompletableDeferred<Int>()
         val started = CompletableDeferred<Unit>()
         val input = Input(root).resolving(owner, { it }) { id ->
-            calls += id
+            calls.update { it + id }
             if (id == 3) {
-                check(calls.count { it == 3 } > 1)
+                check(calls.value.count { it == 3 } > 1)
                 started.complete(Unit)
                 retry.await()
             } else id
@@ -226,7 +245,7 @@ class RelationshipParityTest {
             assertEquals(listOf(1, 2, 3), rows.value.get())
             assertNull(rows.error)
             assertEquals(1, pages)
-            assertEquals(listOf(1, 2, 3, 3), calls.sorted())
+            assertEquals(listOf(1, 2, 3, 3), calls.value.sorted())
         }
     }
 
@@ -234,11 +253,11 @@ class RelationshipParityTest {
         val root = Bucket(remote = RemoteSource.initial(
             first = { Page(listOf(1), 2) }, next = { Page(listOf(1, 2), null) },
         )).tested(::Mapped)
-        val calls = mutableListOf<Int>()
+        val calls = MutableStateFlow(emptyList<Int>())
         val started = List(3) { CompletableDeferred<Unit>() }
         val replies = List(3) { CompletableDeferred<Int>() }
         val input = Input(root).resolving(owner, { it }) {
-            calls += it
+            calls.update { ids -> ids + it }
             started[it].complete(Unit)
             replies[it].await()
         }
@@ -254,7 +273,7 @@ class RelationshipParityTest {
             replies[2].complete(2)
             loading.await()
             assertEquals(listOf(1, 1, 2), rows.value.get())
-            assertEquals(listOf(1, 2), calls)
+            assertEquals(listOf(1, 2), calls.value)
         }
     }
 
@@ -332,10 +351,10 @@ class RelationshipParityTest {
 
     @Test fun removedIdsAreEvictedAndCancellingOwnerStopsObservation() = relationships { owner ->
         val root = MutableStateFlow(listOf(1))
-        val calls = mutableListOf<Int>()
+        val calls = MutableStateFlow(emptyList<Int>())
         val stopped = CompletableDeferred<Unit>()
         val input = Input(root).resolving(owner, { it }) {
-            calls += it
+            calls.update { ids -> ids + it }
             if (it == 3) try { awaitCancellation() } finally { stopped.complete(Unit) }
             it
         }
@@ -345,10 +364,10 @@ class RelationshipParityTest {
             rows.load()
             root.value = listOf(1)
             rows.load()
-            assertEquals(listOf(1, 2, 1), calls)
+            assertEquals(listOf(1, 2, 1), calls.value)
             root.value = listOf(3)
             val load = launch { rows.load() }
-            while (3 !in calls) yield()
+            calls.first { 3 in it }
             owner.cancel()
             stopped.await()
             load.join()

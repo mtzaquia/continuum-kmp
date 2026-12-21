@@ -8,7 +8,11 @@ import kotlin.coroutines.EmptyCoroutineContext
 
 data class ResolvedSnapshot<out Root, ID, out Related>(val root: Root, val related: Map<ID, Related>)
 
-/** The supplied scope owns observation and lookups, independently of any one load caller. */
+/**
+ * [scope] owns observation and lookups independently of any one load caller.
+ * [resolve] runs on [Dispatchers.Default] and may run concurrently for distinct IDs.
+ * If several lookups fail, the first ID in root order determines the error.
+ */
 fun <Item, Root : Collection<Item>, ID, Related> CompositionInput<Root>.resolving(
     scope: CoroutineScope,
     id: (Item) -> ID,
@@ -116,7 +120,7 @@ private class Relationship<Item, Root : Collection<Item>, ID, Related>(
             val attempt = if (DIAGNOSTICS) Continuum.newId() else ""
             diagnostic("relationship", op, trace = true) { "resolving lookup=$attempt retry=$retry" }
             val result = runCatching {
-                val value = coroutineScope { runCatching { resolve(key) } }.getOrThrow()
+                val value = withContext(Dispatchers.Default) { runCatching { resolve(key) } }.getOrThrow()
                 ensureActive()
                 value
             }

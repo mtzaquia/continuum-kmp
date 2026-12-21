@@ -2,12 +2,34 @@ package sample.shared
 
 import com.mtzaquia.continuum.*
 import kotlin.test.*
+import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.withTimeout
-import kotlinx.coroutines.runBlocking
 
 class SharedTest {
+    @Test fun relationshipResolversLeaveTheOwnerThread() = runBlocking {
+        withTimeout(10_000) {
+            val caller = Thread.currentThread()
+            val owner = CoroutineScope(coroutineContext + SupervisorJob(coroutineContext.job))
+            try {
+                Bucket(LocalSource.memory(listOf("2", "1", "2"))).use { posts ->
+                    val ids = Mapped(posts) { it.map(String::toInt) }
+                    val input = ids.resolving(owner, { it }) { id ->
+                        check(Thread.currentThread() !== caller) { "Resolver ran on the owner thread" }
+                        "author $id"
+                    }
+                    Composition(input) { pair -> pair.root.map { pair.related.getValue(it) } }.use { rows ->
+                        rows.load()
+                        assertNull(rows.error)
+                        assertEquals(listOf("author 2", "author 1", "author 2"), rows.value.get())
+                    }
+                }
+            } finally {
+                owner.cancel()
+            }
+        }
+    }
+
     @Test fun migratePostEdits() = runBlocking {
         withTimeout(10_000) {
             val events = MutableSharedFlow<Unit>()

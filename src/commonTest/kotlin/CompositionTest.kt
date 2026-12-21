@@ -188,10 +188,10 @@ class CompositionTest {
         val owner = CoroutineScope(coroutineContext + SupervisorJob())
         try {
             val root = Bucket(remote = RemoteSource.snapshot { listOf(1, 2, 1) }).tested(::Mapped)
-            val calls = mutableListOf<Int>()
+            val calls = MutableStateFlow(emptyList<Int>())
             var fail = true
             val joined = root.resolving(owner, { it }) {
-                calls += it
+                calls.update { ids -> ids + it }
                 check(it != 2 || !fail) { "missing" }
                 "user$it"
             }
@@ -199,15 +199,15 @@ class CompositionTest {
                 result.load()
                 assertFalse(result.isLoaded)
                 assertEquals("missing", result.error?.message)
-                assertEquals(listOf(1, 2), calls.sorted())
+                assertEquals(listOf(1, 2), calls.value.sorted())
                 fail = false
                 result.load()
-                assertEquals(listOf(1, 2, 2), calls.sorted())
+                assertEquals(listOf(1, 2, 2), calls.value.sorted())
                 assertEquals(listOf(1, 2, 1), result.value.get().root)
                 assertEquals("user2", result.value.get().related[2])
                 assertNull(result.error)
                 result.load(CompositionLoadPolicy.RemoteWhenAvailable)
-                assertEquals(listOf(1, 1, 2, 2, 2), calls.sorted())
+                assertEquals(listOf(1, 1, 2, 2, 2), calls.value.sorted())
                 root.reset()
                 result.snapshots.first { it.idle }
             }

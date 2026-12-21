@@ -11,7 +11,9 @@ Use Continuum from Kotlin on Android, the JVM and ARM64 iOS devices and simulato
 
 ## Installation
 
-Use `0.0.3` for the runtime and optional Gradle plugin. If you use `0.0.2`, review the [API changes and migration examples](docs/migrating-from-0.0.2.md) before upgrading.
+Use `0.0.9` for the runtime and optional Gradle plugin. Starting with this release, the Kotlin patch number matches the Swift beta number. Kotlin `0.0.9` pairs with [Swift `3.0.0-beta.9`](https://github.com/mtzaquia/continuum/releases/tag/v3.0.0-beta.9).
+
+Upgrading from `0.0.3`? Check [relationship resolver dispatch](#derived-values-and-relationships) before upgrading. For `0.0.2`, see the [migration guide](docs/migrating-from-0.0.2.md).
 
 Continuum publishes to a public Maven repository hosted on GitHub. Downloads require no credentials. Android requires API 23 or newer. Target JVM 17 or later for Android and Kotlin/JVM modules.
 
@@ -37,7 +39,7 @@ In an Android or Kotlin/JVM module's `build.gradle.kts`, add the dependency belo
 
 ```kotlin
 dependencies {
-    implementation("io.github.mtzaquia:continuum:0.0.3")
+    implementation("io.github.mtzaquia:continuum:0.0.9")
 }
 ```
 
@@ -46,7 +48,7 @@ For Kotlin Multiplatform, add the same dependency to `commonMain`.
 ```kotlin
 kotlin {
     sourceSets.commonMain.dependencies {
-        implementation("io.github.mtzaquia:continuum:0.0.3")
+        implementation("io.github.mtzaquia:continuum:0.0.9")
     }
 }
 ```
@@ -77,7 +79,7 @@ In the owning module's `build.gradle.kts`, add one line alongside your existing 
 
 ```kotlin
 plugins {
-    id("io.github.mtzaquia.continuum") version "0.0.3"
+    id("io.github.mtzaquia.continuum") version "0.0.9"
 }
 ```
 
@@ -100,7 +102,7 @@ For a JVM project, add the repository and the JVM artifact to `pom.xml`.
   <dependency>
     <groupId>io.github.mtzaquia</groupId>
     <artifactId>continuum-jvm</artifactId>
-    <version>0.0.3</version>
+    <version>0.0.9</version>
   </dependency>
 </dependencies>
 ```
@@ -244,6 +246,7 @@ Continuum starts the following suspending callbacks on `Dispatchers.Default`, in
 - Remote snapshot fetches and the first and next page of a local or remote query
 - Custom store reads and writes, including optimistic writes, confirmations, rollback writes and resets
 - `remote` endpoints and the confirmation callbacks of `update`, `updateValue` and `updateItem`
+- The suspending lookup passed to `resolving`
 
 Use suspending clients. For blocking APIs, switch to an appropriate I/O dispatcher inside the callback. A callback can resume on another worker after suspension. Keep UI access on the UI dispatcher and use thread-safe clients when several buckets share a service or store.
 
@@ -484,7 +487,13 @@ val rows = Composition(resolved) { pair ->
 rows.load()
 ```
 
-[Relationships](src/commonMain/kotlin/Relationships.kt) share a lookup per distinct ID. For a mapped collection, `Input(cards).resolving(scope, Card::id) { id -> api.comments(id) }` looks up IDs on the converted cards. Refreshing or resetting the original feed also updates this input. A pending replacement keeps the last complete pair. Loading again retries failed lookups. A full remote refresh, including one triggered by a `remote` mutation, invalidates the cache even when the root compares equal.
+[Relationships](src/commonMain/kotlin/Relationships.kt) run the resolver on `Dispatchers.Default`. Lookups for distinct IDs can overlap, so use a concurrency-safe client. A repeated ID shares one lookup. For a mapped collection, `cards.resolving(scope, Card::id) { id -> api.comments(id) }` selects IDs from the converted cards.
+
+The supplied scope owns the lookups. Cancelling one waiting load leaves shared work running. Removing an ID evicts its lookup. A reset clears the relationship, and a full remote refresh invalidates the cache even when the root still compares equal.
+
+A pending replacement keeps the last complete pair visible. If multiple lookups fail, the error comes from the first failing ID in root order, regardless of completion order. Reloading retries failed IDs and reuses successful lookups for the same root.
+
+Composition still serializes its synchronous transform and publication under its own lock. Kotlin provides no UI thread guarantee for transforms. Keep them free of UI work and collect the resulting snapshots on the UI dispatcher when updating a screen.
 
 Close compositions when observation ends. Close a bucket to stop its background loads and invalidation collector. Reset keeps subscriptions alive. Cancel the supplied relationship scope when its owner ends. Treat snapshots as immutable.
 
@@ -504,7 +513,7 @@ To verify the publication, build a file-based Maven repository in `build/repo`, 
 
 ```sh
 ./gradlew publish
-./gradlew -p tests/consumer -PcontinuumVersion=0.0.3 \
+./gradlew -p tests/consumer -PcontinuumVersion=0.0.9 \
   :network:run :app:testDebugUnitTest :app:assembleDebug \
   :shared:jvmTest :shared:compileCommonMainKotlinMetadata :shared:assembleAndroidMain \
   :shared:compileKotlinIosArm64 :shared:compileKotlinIosSimulatorArm64

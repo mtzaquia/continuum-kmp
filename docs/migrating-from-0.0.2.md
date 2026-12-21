@@ -17,7 +17,7 @@ Prefer an inferred bucket type in the repository. Accept the narrowest [capabili
 | `Mutating<Op>` with `mutate(op)` | `Mutating<PostEdits>` for a group or `Mutation<Rename, Post>` for just the rename operation |
 | A custom `RemoteLoading` implementation | Implement `markStale()` as well as `load(policy)` |
 
-The same change applies to local and paginated concrete types. For **editable remote pages of plain lists**, supply the merge explicitly with `Bucket(pages, PaginatedLocalSource.list(), mutations = ::ListEdits)`. Indexed pages already carry an ID selector and have a default merge.
+The same change applies to local and paginated concrete types. Remote pages of plain lists append by default, including on editable buckets. Indexed pages merge by ID. Supply a custom `PaginatedLocalSource` to change how pages merge.
 
 ## Replace mutation plans with bound calls
 
@@ -73,6 +73,12 @@ val saved: Post = rename(Rename(7, "Published"))
 ```
 
 Without code generation, omit `@MutationSet` and use `posts.mutation(PostEdits::rename)` or declare [one extension per name](../README.md#expose-named-operations). A builder that returns one operation exposes `mutate` automatically. Local operations use `MutationScope`. Endpoints and confirmation callbacks require a remote source and `RemoteMutationScope`.
+
+## Check callback dispatch
+
+This checkout also follows Swift's [synchronous binding](https://github.com/mtzaquia/continuum/commit/65878dabc26f5e49c8ca6c4b2d6ccc8229776f43) and [background callbacks](https://github.com/mtzaquia/continuum/commit/ffd420b2c6b96a3f27ff9f48e149bef2590a691b) changes. You can bind `posts.rename` synchronously from any thread. Keep the declaration side-effect free. Calling it uses the bucket's current queue.
+
+Review custom stores and endpoints that relied on the caller's UI dispatcher. [Source callbacks and endpoints](../README.md#callback-dispatch-and-ordering) start on `Dispatchers.Default`. Synchronous edits use the invoking coroutine. A bucket serializes its own store access, so coordinate shared storage across buckets separately.
 
 ## Handle the result once
 

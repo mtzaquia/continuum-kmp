@@ -215,6 +215,7 @@ class RemoteMutationTest {
     }
 
     @Test fun revokedEndpointReturnsWithoutWaitingForNewerWrites() = bucketScenario {
+        val started = CompletableDeferred<Unit>()
         val endpoint = CompletableDeferred<Int>()
         val writing = CompletableDeferred<Unit>()
         val commit = CompletableDeferred<Unit>()
@@ -224,8 +225,9 @@ class RemoteMutationTest {
                 if (request is LocalWrite.Replace) { writing.complete(Unit); commit.await() }
                 request.payload
             },
-        ) { remote { _: Unit -> endpoint.await() } }.tested(::Mapped)
-        val first = async(start = CoroutineStart.UNDISPATCHED) { bucket.mutate() }
+        ) { remote { _: Unit -> started.complete(Unit); endpoint.await() } }.tested(::Mapped)
+        val first = async { bucket.mutate() }
+        started.await()
         bucket.reset()
         val newer = async { bucket.load(LoadPolicy.Remote) }
         writing.await()

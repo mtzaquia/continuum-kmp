@@ -141,10 +141,12 @@ internal class Mutations<T>(private val state: BucketState<T>, private val loads
         private suspend fun step(message: String) = state.log("mutation", trace = true) { message }
         override suspend fun noChange() = step("skipped edit reason=no-change")
 
-        override suspend fun beforeRemote() {
+        override suspend fun <O> endpoint(operation: suspend () -> O): O = commitCallback {
+            // A reset may have revoked this edit while the worker was waiting to start.
             currentCoroutineContext().ensureActive()
             state.gate.withLock { requireOwner(lane) }
             state.log("mutation", trace = true) { "endpoint started operation=$name" }
+            operation()
         }
 
         override suspend fun reload() = loads.afterMutation(lane, name)

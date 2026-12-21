@@ -239,6 +239,20 @@ If a snapshot source throws `CancellationException` during a read, fetch or writ
 
 A forced refresh can supersede an in-flight page. Reserved writes finish before competing edits, resets or forced refreshes proceed. Avoid awaiting a queued operation on the same bucket from a source or mutation callback.
 
+### Callback dispatch and ordering
+
+In this checkout, Continuum starts the following suspending callbacks on `Dispatchers.Default`, including when a UI coroutine initiates the operation.
+
+- Remote snapshot fetches and the first and next page of a local or remote query
+- Custom store reads and writes, including optimistic writes, confirmations, rollback writes and resets
+- `remote` endpoints and the confirmation callbacks of `update`, `updateValue` and `updateItem`
+
+Use suspending clients. For blocking APIs, switch to an appropriate I/O dispatcher inside the callback. A callback can resume on another worker after suspension. Keep UI access on the UI dispatcher and use thread-safe clients when several buckets share a service or store.
+
+Each bucket serializes its storage callbacks across suspension. Its mutation queue waits for the endpoint and any required refresh before the next edit. A reset starts a new queue and prevents older responses from publishing. Cancellation can stop a pending callback. If a write or endpoint already succeeded, the bucket still accounts for that result during confirmation or rollback.
+
+Synchronous edit functions and mutation input and output transforms run in the invoking coroutine. Keep them short. The bucket coordinates publication and rollback under its state lock. It has no dependency on `Dispatchers.Main`.
+
 ### Reset on invalidation
 
 Pass an event flow to the local source. Each bucket collects it once until the flow ends or the bucket closes. Use a `SharedFlow` to broadcast the same event to several buckets. A mapped view follows the original bucket's reset without collecting the signal again.
@@ -356,7 +370,7 @@ val Mutating<PostEdits>.create get() = mutation(PostEdits::create)
 val Mutating<PostEdits>.rename get() = mutation(PostEdits::rename)
 ```
 
-Import the extension properties when calling them from another package. To select a call explicitly, use `val create = editable.mutation(PostEdits::create)`. A saved call retains the bucket and uses its current queue across resets.
+Import the extension properties when calling them from another package. To select a call explicitly, use `val create = editable.mutation(PostEdits::create)`. Binding is synchronous from any thread, including through a mapped view or a `Mutating` reference. It starts no load, edit or endpoint. The selector runs immediately on the calling thread, so use stored `val` declarations and avoid side effects in getters. A saved call retains the bucket and joins its current queue on invocation, even after reset. See [callback dispatch and ordering](#callback-dispatch-and-ordering).
 
 A wrapper can forward the whole set using `class PostEditor(posts: Mutating<PostEdits>) : Mutating<PostEdits> by posts`. For one operation, pass `editable.create`. A read-only `Source<T>` has no mutation access.
 
@@ -474,7 +488,7 @@ rows.load()
 
 [Relationships](src/commonMain/kotlin/Relationships.kt) share a lookup per distinct ID. For a mapped collection, `Input(cards).resolving(scope, Card::id) { id -> api.comments(id) }` looks up IDs on the converted cards. Refreshing or resetting the original feed also updates this input. A pending replacement keeps the last complete pair. Loading again retries failed lookups. A full remote refresh, including one triggered by a `remote` mutation, invalidates the cache even when the root compares equal.
 
-Close compositions when observation ends. Close a bucket to stop its background loads and invalidation collector. Reset keeps subscriptions alive. Cancel the supplied relationship scope when its owner ends. Treat snapshots as immutable and make callbacks safe for concurrent callers. Shared fetches run on `Dispatchers.Default`.
+Close compositions when observation ends. Close a bucket to stop its background loads and invalidation collector. Reset keeps subscriptions alive. Cancel the supplied relationship scope when its owner ends. Treat snapshots as immutable.
 
 ## Build and verify
 

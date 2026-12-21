@@ -71,7 +71,7 @@ interface Paginating {
 
 /** Select a bound operation from the mutation set built for this bucket. */
 interface Mutating<out M> {
-    /** Expose a named call with `val Mutating<PostEdits>.create get() = mutation(PostEdits::create)`. */
+    /** Select a bound call synchronously. Only invocation submits work to the current queue. */
     fun <I, O> mutation(select: (M) -> Mutation<I, O>): Mutation<I, O>
 }
 

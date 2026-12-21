@@ -8,7 +8,7 @@ import kotlin.reflect.KProperty
 @Retention(AnnotationRetention.SOURCE)
 annotation class MutationSet
 
-/** A typed operation bound to one bucket and its mutation queue. */
+/** A bound operation. Synchronous edits use the invoking context, endpoints use Dispatchers.Default. */
 class Mutation<in I, out O> internal constructor(
     private val name: String = "mutate",
     private val run: suspend (String, I) -> O,
@@ -52,7 +52,7 @@ internal interface MutationExecution<T> {
     suspend fun optimistic(edit: (T) -> Availability<T>?)
     suspend fun confirm(edit: (Availability<T>) -> Availability<T>)
     suspend fun acknowledge()
-    suspend fun beforeRemote()
+    suspend fun <O> endpoint(operation: suspend () -> O): O
     suspend fun reload()
 }
 
@@ -76,8 +76,7 @@ open class MutationScope<T> internal constructor(private val owner: Bucket<T, *>
 class RemoteMutationScope<T> internal constructor(owner: Bucket<T, *>) : MutationScope<T>(owner) {
     /** Refresh from the first page after success. Refresh errors belong to the snapshot. */
     fun <I, O> remote(operation: suspend (I) -> O): Mutation<I, O> = bind { input ->
-        beforeRemote()
-        val output = operation(input)
+        val output = endpoint { operation(input) }
         reload()
         output
     }
@@ -127,8 +126,7 @@ private fun <T, I, V, O> RemoteMutationScope<T>.optimisticEdit(
 ): Mutation<I, O> = bind { input ->
     var edit: Edit<T, V>? = null
     optimistic { prepare(it, input)?.also { change -> edit = change }?.value }
-    beforeRemote()
-    val outcome = remote(input)
+    val outcome = endpoint { remote(input) }
     // The endpoint can return an output even if there was no local edit.
     val change = edit ?: return@bind outcome.output
     when (outcome) {

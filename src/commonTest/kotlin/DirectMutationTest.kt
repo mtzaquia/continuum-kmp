@@ -44,9 +44,14 @@ class DirectMutationTest {
         val bucket = buckets[1]
         val view = labels[1]
         val editor = Editor(view)
-        val saved: Mutation<Int, Unit> = view.add
-        assertSame(bucket.add, saved)
-        assertSame(editor.add, saved)
+        fun bind(target: Mutating<Edits>) = target.add
+        val saved = withContext(Dispatchers.Default) {
+            val direct = bucket.add
+            assertSame(direct, view.add)
+            assertSame(direct, bind(editor))
+            direct
+        }
+        assertFalse(bucket.isLoaded)
         view.load()
         bucket.add(1)
         assertEquals("count=2", view.value.get())

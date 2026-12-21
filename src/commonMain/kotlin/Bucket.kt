@@ -177,6 +177,18 @@ internal class Lane<T>(var rollback: Rollback<T>? = null) {
     var reset: Job? = null
 }
 
+// A dispatcher switch can discard a successful result if the caller cancels on the
+// way back. The owner still needs it to confirm an endpoint or undo a completed write.
+internal suspend fun <V> commitCallback(callback: suspend () -> V): V {
+    var result: Result<V>? = null
+    try {
+        withContext(Dispatchers.Default) { result = runCatching { callback() } }
+    } catch (cancelled: CancellationException) {
+        if (result?.isSuccess != true || currentCoroutineContext().isActive) throw cancelled
+    }
+    return checkNotNull(result).getOrThrow()
+}
+
 internal class StaleMark
 
 /** The gate protects decisions and publication. Only the I/O mutex spans calls to storage. */
@@ -290,7 +302,7 @@ internal class BucketState<T>(
 
     suspend fun read(): Availability<T> = io.withLock {
         log("load", trace = true) { "local read started" }
-        coroutineScope { runCatching { checkNotNull(store).read() } }.getOrThrow().also {
+        withContext(Dispatchers.Default) { runCatching { checkNotNull(store).read() } }.getOrThrow().also {
             log("load", trace = !it.isAvailable) { if (it.isAvailable) "local hit count=${it.countForLog()}" else "local miss" }
         }
     }
@@ -303,16 +315,7 @@ internal class BucketState<T>(
             PaginatedLocalWrite.Reset -> "reset"
         } else ""
         log("persistence", trace = true) { "write started kind=$kind" }
-        // Isolate store cancellation, but remember a successful, non-cancellable commit
-        // before the scope checks caller cancellation. Rollback must undo that write.
-        var committed: Availability<T>? = null
-        try {
-            // Return failures as data across the coroutine boundary to preserve their identity.
-            coroutineScope { runCatching { committed = checkNotNull(store).write(change) } }.getOrThrow()
-        } catch (cancelled: CancellationException) {
-            if (committed == null || currentCoroutineContext().isActive) throw cancelled
-        }
-        val result = checkNotNull(committed)
+        val result = commitCallback { checkNotNull(store).write(change) }
         if (result.isAvailable != change.payload.isAvailable) throw InconsistentStoredAvailability(name)
         log("persistence", trace = true) { "write completed kind=$kind" }
         result

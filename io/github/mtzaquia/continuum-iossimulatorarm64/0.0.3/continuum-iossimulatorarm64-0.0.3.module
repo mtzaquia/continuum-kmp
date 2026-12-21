@@ -1,0 +1,130 @@
+{
+  "formatVersion": "1.1",
+  "component": {
+    "url": "../../continuum/0.0.3/continuum-0.0.3.module",
+    "group": "io.github.mtzaquia",
+    "module": "continuum",
+    "version": "0.0.3",
+    "attributes": {
+      "org.gradle.status": "release"
+    }
+  },
+  "createdBy": {
+    "gradle": {
+      "version": "9.8.1"
+    }
+  },
+  "variants": [
+    {
+      "name": "iosSimulatorArm64ApiElements-published",
+      "attributes": {
+        "org.gradle.category": "library",
+        "org.gradle.jvm.environment": "non-jvm",
+        "org.gradle.usage": "kotlin-api",
+        "org.jetbrains.kotlin.native.target": "ios_simulator_arm64",
+        "org.jetbrains.kotlin.platform.type": "native"
+      },
+      "dependencies": [
+        {
+          "group": "org.jetbrains.kotlinx",
+          "module": "kotlinx-coroutines-core",
+          "version": {
+            "requires": "1.11.0"
+          }
+        },
+        {
+          "group": "org.jetbrains.kotlin",
+          "module": "kotlin-stdlib",
+          "version": {
+            "requires": "2.5.0"
+          }
+        },
+        {
+          "group": "org.jetbrains.kotlinx",
+          "module": "atomicfu",
+          "version": {
+            "requires": "0.33.0"
+          }
+        }
+      ],
+      "files": [
+        {
+          "name": "continuum-iosSimulatorArm64Main-0.0.3.klib",
+          "url": "continuum-iossimulatorarm64-0.0.3.klib",
+          "size": 268273,
+          "sha512": "cf463e715967f4b7b8e04a57b82f987d811db443766196e01b3bf870ea519ae8a98f00cc8aab4ef55c712efaee0d20adb98ab1611e24b1018f6e05c64f04c2d1",
+          "sha256": "77eab732e9e910c4b4015542da22102d559fe46da14942c1a07706e0504ccacf",
+          "sha1": "e83aace0f01c778d1ec2b7d0f90dedc27bc7f219",
+          "md5": "57e33768b5028bd188d67b6d9a78fe5c"
+        }
+      ]
+    },
+    {
+      "name": "iosSimulatorArm64SourcesElements-published",
+      "attributes": {
+        "org.gradle.category": "documentation",
+        "org.gradle.dependency.bundling": "external",
+        "org.gradle.docstype": "sources",
+        "org.gradle.jvm.environment": "non-jvm",
+        "org.gradle.usage": "kotlin-runtime",
+        "org.jetbrains.kotlin.native.target": "ios_simulator_arm64",
+        "org.jetbrains.kotlin.platform.type": "native"
+      },
+      "files": [
+        {
+          "name": "continuum-iossimulatorarm64-0.0.3-sources.jar",
+          "url": "continuum-iossimulatorarm64-0.0.3-sources.jar",
+          "size": 29792,
+          "sha512": "d868c7ab24cc76414740e49796c0ba3378d67d119e6f269226346e1bdfd0c7c64e588d533a04f209a3a1cbdb44ff288c94ac6db99834b4654f3454d9ea0aaded",
+          "sha256": "d8fbb44547e5c524f6877daa892956e69a3e1904db30ed9a1c462a30c01f0823",
+          "sha1": "1b84c045c1c3ba45cba4256d6e9fbd6fd3ba2ac9",
+          "md5": "2fe3337d5e2a00c866ad63d60fe63fb7"
+        }
+      ]
+    },
+    {
+      "name": "iosSimulatorArm64MetadataElements-published",
+      "attributes": {
+        "org.gradle.category": "library",
+        "org.gradle.jvm.environment": "non-jvm",
+        "org.gradle.usage": "kotlin-metadata",
+        "org.jetbrains.kotlin.native.target": "ios_simulator_arm64",
+        "org.jetbrains.kotlin.platform.type": "native"
+      },
+      "dependencies": [
+        {
+          "group": "org.jetbrains.kotlinx",
+          "module": "kotlinx-coroutines-core",
+          "version": {
+            "requires": "1.11.0"
+          }
+        },
+        {
+          "group": "org.jetbrains.kotlin",
+          "module": "kotlin-stdlib",
+          "version": {
+            "requires": "2.5.0"
+          }
+        },
+        {
+          "group": "org.jetbrains.kotlinx",
+          "module": "atomicfu",
+          "version": {
+            "requires": "0.33.0"
+          }
+        }
+      ],
+      "files": [
+        {
+          "name": "continuum-iossimulatorarm64-0.0.3-metadata.jar",
+          "url": "continuum-iossimulatorarm64-0.0.3-metadata.jar",
+          "size": 2421,
+          "sha512": "61c30c601a60023c3cdf18e78de0649e009f9a5ae436da3fba732527425c98ed11229f7a118f35054453931da8601ad7e1f235bf7450d74041d03ebfcfc020d2",
+          "sha256": "3e1daf21af61fca40089249ade7a148937669d7b4bcfe60892076dd3585faa81",
+          "sha1": "e397af9396c90ccccb26a5f282b9ad0cfdf5e426",
+          "md5": "45eadb0c4bb7f97abac23fe129f70fc3"
+        }
+      ]
+    }
+  ]
+}

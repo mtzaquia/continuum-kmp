@@ -1,0 +1,102 @@
+{
+  "formatVersion": "1.1",
+  "component": {
+    "group": "io.github.mtzaquia",
+    "module": "continuum-gradle-plugin",
+    "version": "0.0.3",
+    "attributes": {
+      "org.gradle.status": "release"
+    }
+  },
+  "createdBy": {
+    "gradle": {
+      "version": "9.8.1"
+    }
+  },
+  "variants": [
+    {
+      "name": "apiElements",
+      "attributes": {
+        "org.gradle.category": "library",
+        "org.gradle.dependency.bundling": "external",
+        "org.gradle.jvm.environment": "standard-jvm",
+        "org.gradle.jvm.version": 17,
+        "org.gradle.libraryelements": "jar",
+        "org.gradle.usage": "java-api",
+        "org.jetbrains.kotlin.platform.type": "jvm"
+      },
+      "dependencies": [
+        {
+          "group": "org.jetbrains.kotlin",
+          "module": "kotlin-stdlib",
+          "version": {
+            "requires": "2.5.0"
+          }
+        }
+      ],
+      "files": [
+        {
+          "name": "continuum-gradle-plugin-0.0.3.jar",
+          "url": "continuum-gradle-plugin-0.0.3.jar",
+          "size": 15578,
+          "sha512": "b285e2813ad0c4275189bb9c717642a74e930d6493b979e08f33e357ba6c78b736f58c8f564f54080835941c7cc497741ff36fc7c28f07339be5508cff93c753",
+          "sha256": "5acc1657a92c1de658bbdcd009f7f87b14826e65837947e1a238e41e6cef4964",
+          "sha1": "612fbe16a6c19017f11af732201948c21f42bce6",
+          "md5": "b5bcdc57d6ade77f4bb8c7286fdc241f"
+        }
+      ]
+    },
+    {
+      "name": "runtimeElements",
+      "attributes": {
+        "org.gradle.category": "library",
+        "org.gradle.dependency.bundling": "external",
+        "org.gradle.jvm.environment": "standard-jvm",
+        "org.gradle.jvm.version": 17,
+        "org.gradle.libraryelements": "jar",
+        "org.gradle.usage": "java-runtime",
+        "org.jetbrains.kotlin.platform.type": "jvm"
+      },
+      "dependencies": [
+        {
+          "group": "org.jetbrains.kotlin",
+          "module": "kotlin-gradle-plugin"
+        },
+        {
+          "group": "com.google.devtools.ksp",
+          "module": "symbol-processing-gradle-plugin",
+          "version": {
+            "requires": "2.3.16"
+          }
+        },
+        {
+          "group": "org.jetbrains.kotlin",
+          "module": "kotlin-stdlib",
+          "version": {
+            "requires": "2.5.0"
+          }
+        }
+      ],
+      "dependencyConstraints": [
+        {
+          "group": "org.jetbrains.kotlin",
+          "module": "kotlin-gradle-plugin",
+          "version": {
+            "requires": "2.5.0"
+          }
+        }
+      ],
+      "files": [
+        {
+          "name": "continuum-gradle-plugin-0.0.3.jar",
+          "url": "continuum-gradle-plugin-0.0.3.jar",
+          "size": 15578,
+          "sha512": "b285e2813ad0c4275189bb9c717642a74e930d6493b979e08f33e357ba6c78b736f58c8f564f54080835941c7cc497741ff36fc7c28f07339be5508cff93c753",
+          "sha256": "5acc1657a92c1de658bbdcd009f7f87b14826e65837947e1a238e41e6cef4964",
+          "sha1": "612fbe16a6c19017f11af732201948c21f42bce6",
+          "md5": "b5bcdc57d6ade77f4bb8c7286fdc241f"
+        }
+      ]
+    }
+  ]
+}

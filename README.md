@@ -11,9 +11,7 @@ Use Continuum from Kotlin on Android, the JVM and ARM64 iOS devices and simulato
 
 ## Installation
 
-This guide covers `0.0.3-SNAPSHOT`. For a fixed version, use [0.0.2 and its matching examples](https://github.com/mtzaquia/continuum-kmp/tree/v0.0.2#typed-mutations). For local changes, [build the Maven repository](#build-and-verify).
-
-The [snapshot workflow](.github/workflows/snapshots.yml) publishes each push to `main` after the tests and consumer builds pass, while the project version ends in `-SNAPSHOT`. The same snapshot coordinate can resolve to a newer build. Use `--refresh-dependencies` with Gradle or `-U` with Maven to check for updates.
+Use `0.0.3` for the runtime and optional Gradle plugin. If you use `0.0.2`, review the [API changes and migration examples](docs/migrating-from-0.0.2.md) before upgrading.
 
 Continuum publishes to a public Maven repository hosted on GitHub. Downloads require no credentials. Android requires API 23 or newer. Target JVM 17 or later for Android and Kotlin/JVM modules.
 
@@ -39,7 +37,7 @@ In an Android or Kotlin/JVM module's `build.gradle.kts`, add the dependency belo
 
 ```kotlin
 dependencies {
-    implementation("io.github.mtzaquia:continuum:0.0.3-SNAPSHOT")
+    implementation("io.github.mtzaquia:continuum:0.0.3")
 }
 ```
 
@@ -48,7 +46,7 @@ For Kotlin Multiplatform, add the same dependency to `commonMain`.
 ```kotlin
 kotlin {
     sourceSets.commonMain.dependencies {
-        implementation("io.github.mtzaquia:continuum:0.0.3-SNAPSHOT")
+        implementation("io.github.mtzaquia:continuum:0.0.3")
     }
 }
 ```
@@ -79,7 +77,7 @@ In the owning module's `build.gradle.kts`, add one line alongside your existing 
 
 ```kotlin
 plugins {
-    id("io.github.mtzaquia.continuum") version "0.0.3-SNAPSHOT"
+    id("io.github.mtzaquia.continuum") version "0.0.3"
 }
 ```
 
@@ -102,7 +100,7 @@ For a JVM project, add the repository and the JVM artifact to `pom.xml`.
   <dependency>
     <groupId>io.github.mtzaquia</groupId>
     <artifactId>continuum-jvm</artifactId>
-    <version>0.0.3-SNAPSHOT</version>
+    <version>0.0.3</version>
   </dependency>
 </dependencies>
 ```
@@ -241,7 +239,7 @@ A forced refresh can supersede an in-flight page. Reserved writes finish before 
 
 ### Callback dispatch and ordering
 
-In this checkout, Continuum starts the following suspending callbacks on `Dispatchers.Default`, including when a UI coroutine initiates the operation.
+Continuum starts the following suspending callbacks on `Dispatchers.Default`, including when a UI coroutine initiates the operation.
 
 - Remote snapshot fetches and the first and next page of a local or remote query
 - Custom store reads and writes, including optimistic writes, confirmations, rollback writes and resets
@@ -506,7 +504,7 @@ To verify the publication, build a file-based Maven repository in `build/repo`, 
 
 ```sh
 ./gradlew publish
-./gradlew -p tests/consumer -PcontinuumVersion=0.0.3-SNAPSHOT \
+./gradlew -p tests/consumer -PcontinuumVersion=0.0.3 \
   :network:run :app:testDebugUnitTest :app:assembleDebug \
   :shared:jvmTest :shared:compileCommonMainKotlinMetadata :shared:assembleAndroidMain \
   :shared:compileKotlinIosArm64 :shared:compileKotlinIosSimulatorArm64

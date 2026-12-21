@@ -1,6 +1,6 @@
-# Migrate from 0.0.2 to 0.0.3-SNAPSHOT
+# Migrate from 0.0.2 to 0.0.3
 
-Change the version of `io.github.mtzaquia:continuum` to `0.0.3-SNAPSHOT` and rebuild modules that expose bucket types. The [Maven repository and platform coordinates](../README.md#installation) are unchanged. Keep `import com.mtzaquia.continuum.*`. If you want generated edit names, use the [optional Gradle plugin](../README.md#generate-mutation-calls) in the module that defines them.
+Change the version of `io.github.mtzaquia:continuum` to `0.0.3` and rebuild modules that expose bucket types. The [Maven repository and platform coordinates](../README.md#installation) are unchanged. Keep `import com.mtzaquia.continuum.*`. If you want generated edit names, use the [optional Gradle plugin](../README.md#generate-mutation-calls) in the module that defines them.
 
 Start with bucket declarations and mutation callers. Existing `Source<T>` readers, load policies, `Partitioned` factories and two-callback storage declarations can stay as they are.
 
@@ -8,7 +8,7 @@ Start with bucket declarations and mutation callers. Existing `Source<T>` reader
 
 Prefer an inferred bucket type in the repository. Accept the narrowest [capability](../README.md#choose-capabilities) at the screen boundary.
 
-| In 0.0.2 | In 0.0.3-SNAPSHOT |
+| In 0.0.2 | In 0.0.3 |
 | --- | --- |
 | `Bucket<T, Op, R>` | `Bucket<T, R>` for a general bucket. Keep the concrete mutable type to expose edits. |
 | `RemoteBucket<T, Nothing>` | `RemoteBucket<T>` or `Source<T>` for a reader |
@@ -76,7 +76,7 @@ Without code generation, omit `@MutationSet` and use `posts.mutation(PostEdits::
 
 ## Check callback dispatch
 
-This checkout also follows Swift's [synchronous binding](https://github.com/mtzaquia/continuum/commit/65878dabc26f5e49c8ca6c4b2d6ccc8229776f43) and [background callbacks](https://github.com/mtzaquia/continuum/commit/ffd420b2c6b96a3f27ff9f48e149bef2590a691b) changes. You can bind `posts.rename` synchronously from any thread. Keep the declaration side-effect free. Calling it uses the bucket's current queue.
+Kotlin 0.0.3 includes Swift's [synchronous binding](https://github.com/mtzaquia/continuum/commit/65878dabc26f5e49c8ca6c4b2d6ccc8229776f43) and [background callbacks](https://github.com/mtzaquia/continuum/commit/ffd420b2c6b96a3f27ff9f48e149bef2590a691b) changes. You can bind `posts.rename` synchronously from any thread. Keep the declaration side-effect free. Calling it uses the bucket's current queue.
 
 Review custom stores and endpoints that relied on the caller's UI dispatcher. [Source callbacks and endpoints](../README.md#callback-dispatch-and-ordering) start on `Dispatchers.Default`. Synchronous edits use the invoking coroutine. A bucket serializes its own store access, so coordinate shared storage across buckets separately.
 
@@ -106,7 +106,7 @@ Use `mapInput` and `mapOutput` on an individual bound call to adapt the editor's
 
 ## Kotlin and Swift
 
-This snapshot tracks [Continuum for Swift at 267f828](https://github.com/mtzaquia/continuum/tree/267f8287cc442fd50fa5ead523f45db0222af15d). The Kotlin library targets Android, JVM and Kotlin/Native for iOS. The Swift package has its own distribution and API.
+Kotlin 0.0.3 builds on [Continuum for Swift at 267f828](https://github.com/mtzaquia/continuum/tree/267f8287cc442fd50fa5ead523f45db0222af15d). The Kotlin library targets Android, JVM and Kotlin/Native for iOS. The Swift package has its own distribution and API.
 
 - Use imported extension properties for named calls, `where` constraints for multiple capabilities and `IdentifiedList` with an explicit selector for ID lookup.
 - `snapshots` exposes conflated state, including idle. `updates` skips initial idle and preserves reset boundaries. Declare [composition inputs](../README.md#derived-values-and-relationships) explicitly and use `Input(stateFlow)` for observable preferences.
@@ -116,6 +116,6 @@ This snapshot tracks [Continuum for Swift at 267f828](https://github.com/mtzaqui
 
 | Version | Changes |
 | --- | --- |
-| `0.0.3-SNAPSHOT` | This rolling build adds bound mutations, optional code generation, mapped views, explicit validation, custom store invalidation and operation tracing. [Check the latest successful publication](https://github.com/mtzaquia/continuum-kmp/actions/workflows/snapshots.yml). |
+| [0.0.3](https://github.com/mtzaquia/continuum-kmp/tree/v0.0.3) | Added bound mutations, optional code generation, mapped views, explicit validation, custom store invalidation and operation tracing. Storage and endpoint callbacks run on background workers. |
 | [0.0.2](https://github.com/mtzaquia/continuum-kmp/tree/v0.0.2) | Added Maven publications for Android, JVM 17 and Kotlin/Native, with standalone JVM and Android consumers. |
 | [0.0.1](https://github.com/mtzaquia/continuum-kmp/tree/v0.0.1) | Initial Kotlin prerelease with shared buckets, pagination, mutation plans, partitions and compositions. |

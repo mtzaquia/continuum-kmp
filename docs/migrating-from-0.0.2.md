@@ -1,8 +1,8 @@
-# Migrate from 0.0.2 to 0.0.9
+# Migrate from 0.0.2 to 0.0.10
 
-Change the version of `io.github.mtzaquia:continuum` to `0.0.9` and rebuild modules that expose bucket types. The [Maven repository and platform coordinates](../README.md#installation) are unchanged. Keep `import com.mtzaquia.continuum.*`. If you want generated edit names, use the [optional Gradle plugin](../README.md#generate-mutation-calls) in the module that defines them.
+Change the version of `io.github.mtzaquia:continuum` to `0.0.10` and rebuild modules that expose bucket types. The [Maven repository and platform coordinates](../README.md#installation) are unchanged. Keep `import com.mtzaquia.continuum.*`. If you want generated edit names, use the [optional Gradle plugin](../README.md#generate-mutation-calls) in the module that defines them.
 
-If you already use `0.0.3`, update the runtime or plugin version and review [callback dispatch](#check-callback-dispatch). The `resolving` signature is unchanged.
+If you already use `0.0.3` or `0.0.9`, update the runtime and optional plugin together. Review [callback dispatch](#check-callback-dispatch) and move invalidation to the bucket. The `resolving` signature is unchanged.
 
 Start with bucket declarations and mutation callers. Existing `Source<T>` readers, load policies, `Partitioned` factories and two-callback storage declarations can stay as they are.
 
@@ -10,7 +10,7 @@ Start with bucket declarations and mutation callers. Existing `Source<T>` reader
 
 Prefer an inferred bucket type in the repository. Accept the narrowest [capability](../README.md#choose-capabilities) at the screen boundary.
 
-| In 0.0.2 | In 0.0.9 |
+| In 0.0.2 | In 0.0.10 |
 | --- | --- |
 | `Bucket<T, Op, R>` | `Bucket<T, R>` for a general bucket. Keep the concrete mutable type to expose edits. |
 | `RemoteBucket<T, Nothing>` | `RemoteBucket<T>` or `Source<T>` for a reader |
@@ -99,8 +99,17 @@ A failure before confirmation rolls back the owned optimistic edit. When a succe
 ## Choose between validation and reset
 
 - [Mark a remote bucket stale](../README.md#mark-a-bucket-stale) when the current snapshot can stay on screen. `markStale()` keeps the cursor and schedules no work. The next automatic load validates remotely.
-- [Reset on an event](../README.md#reset-on-invalidation) when the snapshot should disappear. Both `LocalSource.read` and `PaginatedLocalSource.read` accept `invalidations = events` between the read and write callbacks. For remote paging, put the flow on the local store. Each event calls reset and the store receives `Reset`. Return `Availability.Unavailable` whether rows are retained or deleted. A rejected reset restores the committed state and collection continues.
-- A local page query drops its rows and cursor in memory. Load again to start at page one. Await `reset()` directly if a session change must wait for completion.
+- [Use an invalidation key](../README.md#reset-on-invalidation) when the snapshot should disappear. Remove `invalidations = events` from local sources. Pass `invalidationKey = generation` to `Bucket` for memory, custom stores and local or remote pages. If the application receives events, increment a `MutableStateFlow` generation in its event handler or call `reset()` directly.
+- A local page query drops rows and cursor without touching the database. A custom store still handles `Reset` and returns `Availability.Unavailable` whether it keeps or deletes rows.
+
+```kotlin
+val generation = MutableStateFlow(0)
+val local = LocalSource.read(database::readProfile, database::writeProfile)
+val profile = Bucket(local, invalidationKey = generation)
+generation.value++ // Clear immediately on the next read, even before the collector runs.
+```
+
+In `0.0.9`, a reset waited for an active write before clearing memory and could restore the old publication on failure. In `0.0.10`, memory clears immediately and stays clear even if cleanup fails. A later load can still read retained rows. For an account change, isolate storage by account or pause new work and await `reset()` successfully before reusing the bucket.
 
 ## Share a domain view
 
@@ -110,16 +119,17 @@ Use `mapInput` and `mapOutput` on an individual bound call to adapt the editor's
 
 ## Kotlin and Swift
 
-Starting with `0.0.9`, Kotlin uses the Swift beta number as its patch number. The jump from `0.0.3` to `0.0.9` aligns this release with [Swift 3.0.0-beta.9](https://github.com/mtzaquia/continuum/releases/tag/v3.0.0-beta.9). The Kotlin library targets Android, JVM and Kotlin/Native for iOS. The Swift package has its own distribution and API.
+Starting with `0.0.9`, Kotlin uses the Swift beta number as its patch number. Kotlin `0.0.10` pairs with [Swift 3.0.0-beta.10](https://github.com/mtzaquia/continuum/releases/tag/v3.0.0-beta.10). The Kotlin library targets Android, JVM and Kotlin/Native for iOS. The Swift package has its own distribution and API.
 
 - Use imported extension properties for named calls, `where` constraints for multiple capabilities and `IdentifiedList` with an explicit selector for ID lookup.
 - `snapshots` exposes conflated state, including idle. `updates` skips initial idle and preserves reset boundaries. Declare [composition inputs](../README.md#derived-values-and-relationships) explicitly and use `Input(stateFlow)` for observable preferences.
-- Each bucket collects its invalidation `Flow`. Close the owner and cancel lifecycle scopes explicitly. [Diagnostics](../README.md#diagnostics) use standard output.
+- Kotlin reads a `StateFlow` key synchronously and observes it in the bucket scope. Swift uses an observable key closure. Close the owner and cancel lifecycle scopes explicitly. [Diagnostics](../README.md#diagnostics) use standard output.
 
 ## Kotlin release history
 
 | Version | Changes |
 | --- | --- |
+| [0.0.10](https://github.com/mtzaquia/continuum-kmp/tree/v0.0.10) | Bucket keys replace local invalidation flows. Resets clear immediately, revoke queued edits and discard old results across mapped views, compositions and relationships. |
 | [0.0.9](https://github.com/mtzaquia/continuum-kmp/tree/v0.0.9) | Relationship resolvers run on background workers. Distinct IDs can resolve concurrently, with errors selected in root order. |
 | [0.0.3](https://github.com/mtzaquia/continuum-kmp/tree/v0.0.3) | Added bound mutations, optional code generation, mapped views, explicit validation, custom store invalidation and operation tracing. Storage and endpoint callbacks run on background workers. |
 | [0.0.2](https://github.com/mtzaquia/continuum-kmp/tree/v0.0.2) | Added Maven publications for Android, JVM 17 and Kotlin/Native, with standalone JVM and Android consumers. |

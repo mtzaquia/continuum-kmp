@@ -1,0 +1,16 @@
+# Continuum for Kotlin
+
+Kotlin 0.0.10 pairs with Swift 3.0.0-beta.10. The shared runtime targets Android, JVM and Kotlin/Native for ARM64 iOS. Use Kotlin APIs in this repository.
+
+- [Installation and examples](README.md) cover the GitHub-hosted Maven repository, io.github.mtzaquia:continuum:0.0.10, the JVM artifact and the optional io.github.mtzaquia.continuum Gradle plugin.
+- [Migration and release history](docs/migrating-from-0.0.2.md) describes changes from earlier Kotlin releases.
+- [Accepted consumer calls](tests/api/Accepted.kt) and [rejected calls](tests/api/Rejected.kt) show the public capabilities and type restrictions.
+- [Reset ordering](src/commonTest/kotlin/ResetOrderingTest.kt) and [invalidation checks](src/commonTest/kotlin/InvalidationKeyTest.kt) exercise direct and identity-mapped buckets.
+
+## Invalidation
+
+Pass invalidationKey = generation to Bucket. Use a StateFlow or select a stable value with session.invalidationKey { it.accountId }. The bucket samples the current value synchronously and collects while idle. The first sample keeps the seed. Equal keys preserve caches. Advance a generation when the same account can sign in again. Mapped views share the owner. Nested inputs and related lookups check the root key.
+
+A changed key or explicit reset clears memory and revokes older work immediately. Reserved writes drain before cleanup. Custom stores handle Reset and return Availability.Unavailable. A local page query drops its rows and cursor. Reset never reloads. New operations wait for cleanup even when it fails. An explicit reset throws on failure. Memory stays clear but a later load can read retained rows. Partition storage by account and capture the account in delayed callbacks. Close owners when their lifetime ends.
+
+Use markStale() on remote-backed buckets to retain the snapshot until validation. Use updates for reset boundaries and snapshots for conflated current state.

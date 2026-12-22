@@ -11,9 +11,9 @@ Use Continuum from Kotlin on Android, the JVM and ARM64 iOS devices and simulato
 
 ## Installation
 
-Use `0.0.9` for the runtime and optional Gradle plugin. Starting with this release, the Kotlin patch number matches the Swift beta number. Kotlin `0.0.9` pairs with [Swift `3.0.0-beta.9`](https://github.com/mtzaquia/continuum/releases/tag/v3.0.0-beta.9).
+Use `0.0.10` for the runtime and optional Gradle plugin. The Kotlin patch number matches the Swift beta number. Kotlin `0.0.10` pairs with [Swift `3.0.0-beta.10`](https://github.com/mtzaquia/continuum/releases/tag/v3.0.0-beta.10).
 
-Upgrading from `0.0.3`? Check [relationship resolver dispatch](#derived-values-and-relationships) before upgrading. For `0.0.2`, see the [migration guide](docs/migrating-from-0.0.2.md).
+Upgrading from `0.0.9` or `0.0.3`? Move invalidation from local sources to [bucket keys](#reset-on-invalidation) and rebuild modules that call bucket factories. The [migration guide](docs/migrating-from-0.0.2.md) covers changes since `0.0.2`.
 
 Continuum publishes to a public Maven repository hosted on GitHub. Downloads require no credentials. Android requires API 23 or newer. Target JVM 17 or later for Android and Kotlin/JVM modules.
 
@@ -39,7 +39,7 @@ In an Android or Kotlin/JVM module's `build.gradle.kts`, add the dependency belo
 
 ```kotlin
 dependencies {
-    implementation("io.github.mtzaquia:continuum:0.0.9")
+    implementation("io.github.mtzaquia:continuum:0.0.10")
 }
 ```
 
@@ -48,7 +48,7 @@ For Kotlin Multiplatform, add the same dependency to `commonMain`.
 ```kotlin
 kotlin {
     sourceSets.commonMain.dependencies {
-        implementation("io.github.mtzaquia:continuum:0.0.9")
+        implementation("io.github.mtzaquia:continuum:0.0.10")
     }
 }
 ```
@@ -79,7 +79,7 @@ In the owning module's `build.gradle.kts`, add one line alongside your existing 
 
 ```kotlin
 plugins {
-    id("io.github.mtzaquia.continuum") version "0.0.9"
+    id("io.github.mtzaquia.continuum") version "0.0.10"
 }
 ```
 
@@ -102,7 +102,7 @@ For a JVM project, add the repository and the JVM artifact to `pom.xml`.
   <dependency>
     <groupId>io.github.mtzaquia</groupId>
     <artifactId>continuum-jvm</artifactId>
-    <version>0.0.9</version>
+    <version>0.0.10</version>
   </dependency>
 </dependencies>
 ```
@@ -209,12 +209,11 @@ resetters["personal"].reset()
 
 ## Loading and persistence
 
-Every bucket owns one writable local source. The default uses the published value as its in-memory store. Pass a flow to `LocalSource.memory(invalidations = events)` to reset on each event. For persistent storage, return the actual committed value on write. Writes must be atomic, including on failure.
+Every bucket owns one writable local source. The default uses the published value as its in-memory store. Pass an [invalidation key](#reset-on-invalidation) to the bucket to clear its snapshot when a session changes. For persistent storage, return the actual committed value on write. Writes must be atomic, including on failure.
 
 ```kotlin
 val local = LocalSource.read(
     database::readProfile, // Returns Availability<Profile>
-    invalidations = profileChanges, // Optional Flow<*>
     write = { request ->
         when (request) {
             is LocalWrite.Replace -> database.commitProfile(request.value)
@@ -237,7 +236,7 @@ Import `kotlin.time.Duration.Companion.minutes` for the duration above.
 
 If a snapshot source throws `CancellationException` during a read, fetch or write, the bucket keeps its current value and error without emitting an update. A cancelled read stops the load before remote fallback.
 
-A forced refresh can supersede an in-flight page. Reserved writes finish before competing edits, resets or forced refreshes proceed. Avoid awaiting a queued operation on the same bucket from a source or mutation callback.
+A forced refresh can supersede an in-flight page. Reserved writes finish before competing edits or forced refreshes proceed. See [reset ordering](#reset-on-invalidation) for the exception during invalidation. Avoid awaiting a queued operation on the same bucket from a source or mutation callback.
 
 ### Callback dispatch and ordering
 
@@ -256,11 +255,32 @@ Synchronous edit functions and mutation input and output transforms run in the i
 
 ### Reset on invalidation
 
-Pass an event flow to the local source. Each bucket collects it once until the flow ends or the bucket closes. Use a `SharedFlow` to broadcast the same event to several buckets. A mapped view follows the original bucket's reset without collecting the signal again.
+Pass a `StateFlow` to `Bucket(invalidationKey = …)`. The first value establishes the key and keeps any seed. A different value clears the bucket without reloading. Each bucket observes its key while idle and checks `value` synchronously on reads, before starting work and before accepting results.
 
-Each event runs `reset()`. Observers see an unavailable snapshot and any cursor is cleared. A custom store receives `LocalWrite.Reset` or `PaginatedLocalWrite.Reset`. It can keep or delete its rows and must return `Availability.Unavailable` either way. Keeping rows allows a later `load(LoadPolicy.Local)` to read them back.
+```kotlin
+import kotlinx.coroutines.flow.MutableStateFlow
 
-If the write throws, the store must remain unchanged. The bucket restores its committed state and keeps listening for the next event. Invalidation does not reload the data. Event delivery is asynchronous, so await `reset()` directly when other work must wait for the reset to finish.
+val generation = MutableStateFlow(0)
+val name = Bucket(LocalSource.memory("Alice"), invalidationKey = generation)
+val title = Mapped(name) { "Welcome, $it" }
+
+check(title.isLoaded)
+generation.value++
+check(!title.isLoaded) // No delay or collection needed.
+name.close()
+```
+
+For a larger state flow, select a field with `invalidationKey = session.invalidationKey { it.accountId }`. The selector reads the current state directly. Keep it cheap, pure and thread-safe. A nullable ID works. Equal keys keep warm mappings and produce no update. Use immutable values and advance a generation on sign-out if a person can sign back in with the same ID. A change from A to B and back to A between samples may be missed.
+
+Mapped views share their owner's key. Each selected partition observes its own key. Built-in composition inputs check keys through nested and optional inputs. Relationship lookups from a previous session are discarded even if the same IDs appear again.
+
+1. When the bucket starts a reset or detects a changed key, it immediately clears the snapshot, error, freshness interval and cursor. It cancels old reads and fetches and releases callers waiting for them. Snapshot loads return normally and `loadNext()` throws `CancellationException`. Queued mutations are cancelled immediately. A running endpoint can return its output, but late results cannot publish or start a refresh.
+2. Reserved writes finish in order. If an interrupted optimistic edit reached storage, the bucket first tries to undo it. A custom store receives `LocalWrite.Reset` or `PaginatedLocalWrite.Reset`. It can keep or delete rows and must return `Availability.Unavailable` either way.
+3. New loads and mutations wait for cleanup, then follow their usual policies even if cleanup failed. A second reset takes over pending cleanup. A load that detects the change waits for cleanup and then runs. Reset itself starts no reload.
+
+An explicit `reset()` throws on failure. After automatic cleanup fails, the bucket keeps observing the key. A later change or explicit reset can retry. In both cases memory stays empty and `bucket.error` stays clear. Cancellation before reset starts leaves the bucket untouched. Cancellation after clearing cannot restore the snapshot or undo a committed reset.
+
+A later `load(LoadPolicy.Local)` or automatic load can read retained rows, including after a failed deletion. For account changes, [partition by account](#choose-a-provider) and stop sending work for the old account. If reusing a bucket, await `reset()` and handle any failure before allowing new loads.
 
 ### Mark a bucket stale
 
@@ -281,11 +301,12 @@ Local reads, subsequent pages, optimistic edits and failed refreshes keep the ma
 A local query can supply pages directly. Return `Page(messages, cursor)` when another page is available and `Page(messages)` at exhaustion. A nullable cursor also works.
 
 ```kotlin
-val messages = Bucket(LocalPageSource.initial(
-    { database.messages(limit = 50) },
-    invalidations = messageChanges,
-    next = { cursor -> database.messages(before = cursor, limit = 50) },
-))
+val messages = Bucket(
+    local = LocalPageSource.initial({ database.messages(limit = 50) }) { cursor ->
+        database.messages(before = cursor, limit = 50)
+    },
+    invalidationKey = generation,
+)
 messages.load()
 messages.loadNext()
 messages.load(LoadPolicy.Local) // Restart at page one
@@ -329,7 +350,7 @@ val storage = PaginatedLocalSource.memory<Feed> { current, page ->
 }
 ```
 
-When the server supplies pages, put the [invalidation flow](#reset-on-invalidation) on the local store, for example `PaginatedLocalSource.read(database::readPosts, invalidations = postChanges, write = database::writePosts)`. Handle `PaginatedLocalWrite.InitialPage`, `NextPage`, `Replace` and `Reset`, returning the entire committed snapshot. Both store kinds distinguish `Replace(Available(null))` from `Replace(Unavailable)` (explicit removal). A reset may retain or clear data and must return `Unavailable`. The bucket restores a persisted optimistic edit before sending reset.
+For a remote feed, use `Bucket(pages, PaginatedLocalSource.read(database::readPosts, database::writePosts), invalidationKey = generation)`. Handle `PaginatedLocalWrite.InitialPage`, `NextPage`, `Replace` and `Reset`, returning the entire committed snapshot. Both store kinds distinguish `Replace(Available(null))` from `Replace(Unavailable)` (explicit removal). A reset may retain or clear data and must return `Unavailable`. The bucket restores a persisted optimistic edit before sending reset.
 
 ## Typed mutations
 
@@ -398,7 +419,7 @@ check(counter.value.get() == 2)
 
 `updateValue` preserves an available nullable result. Use `update` to return `Availability.Unavailable` for explicit removal. `noChange<Unit>()` completes without editing. Call operations with a `Unit` input using empty parentheses. Only `RemoteMutationScope` provides endpoint callbacks.
 
-Operations on one bucket run in order, including the refresh after a successful endpoint. Failures before confirmation throw and roll back any owned edit and completed optimistic write. Reset revokes older work, while an endpoint already in progress can still return its output. A failed reset restores the committed value, error, freshness and cursor.
+Operations on one bucket run in order, including the refresh after a successful endpoint. Failures before confirmation throw and roll back any owned edit and completed optimistic write. Reset revokes older work, while an endpoint already in progress can still return its output. See [reset ordering and failure](#reset-on-invalidation).
 
 ## Map a bucket to a domain model
 
@@ -513,7 +534,7 @@ To verify the publication, build a file-based Maven repository in `build/repo`, 
 
 ```sh
 ./gradlew publish
-./gradlew -p tests/consumer -PcontinuumVersion=0.0.9 \
+./gradlew -p tests/consumer -PcontinuumVersion=0.0.10 \
   :network:run :app:testDebugUnitTest :app:assembleDebug \
   :shared:jvmTest :shared:compileCommonMainKotlinMetadata :shared:assembleAndroidMain \
   :shared:compileKotlinIosArm64 :shared:compileKotlinIosSimulatorArm64

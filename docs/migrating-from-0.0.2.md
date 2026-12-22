@@ -119,7 +119,7 @@ Use `mapInput` and `mapOutput` on an individual bound call to adapt the editor's
 
 ## Kotlin and Swift
 
-Starting with `0.0.9`, Kotlin uses the Swift beta number as its patch number. Kotlin `0.0.10` pairs with [Swift 3.0.0-beta.10](https://github.com/mtzaquia/continuum/releases/tag/v3.0.0-beta.10). The Kotlin library targets Android, JVM and Kotlin/Native for iOS. The Swift package has its own distribution and API.
+Starting with `0.0.9`, Kotlin uses the Swift beta number as its patch number. Kotlin `0.0.10` pairs with [Swift 3.0.0-beta.10](https://github.com/mtzaquia/continuum/tree/399152c4de6125763780f566e7587c4d2b0da7c4). The Kotlin library targets Android, JVM and Kotlin/Native for iOS. The Swift package has its own distribution and API.
 
 - Use imported extension properties for named calls, `where` constraints for multiple capabilities and `IdentifiedList` with an explicit selector for ID lookup.
 - `snapshots` exposes conflated state, including idle. `updates` skips initial idle and preserves reset boundaries. Declare [composition inputs](../README.md#derived-values-and-relationships) explicitly and use `Input(stateFlow)` for observable preferences.

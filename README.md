@@ -11,7 +11,7 @@ Use Continuum from Kotlin on Android, the JVM and ARM64 iOS devices and simulato
 
 ## Installation
 
-Use `0.0.10` for the runtime and optional Gradle plugin. The Kotlin patch number matches the Swift beta number. Kotlin `0.0.10` pairs with [Swift `3.0.0-beta.10`](https://github.com/mtzaquia/continuum/releases/tag/v3.0.0-beta.10).
+Use `0.0.10` for the runtime and optional Gradle plugin. The Kotlin patch number matches the Swift beta number. Kotlin `0.0.10` pairs with [Swift `3.0.0-beta.10`](https://github.com/mtzaquia/continuum/tree/399152c4de6125763780f566e7587c4d2b0da7c4).
 
 Upgrading from `0.0.9` or `0.0.3`? Move invalidation from local sources to [bucket keys](#reset-on-invalidation) and rebuild modules that call bucket factories. The [migration guide](docs/migrating-from-0.0.2.md) covers changes since `0.0.2`.
 

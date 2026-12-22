@@ -49,19 +49,29 @@ fun <T, U> CompositionInput<T>.combine(other: CompositionInput<U>): Input<Pair<T
     asInput().pairWith(other.asInput())
 
 class Input<out T> internal constructor(
+    internal val invalidation: (() -> Long)?,
     internal val read: () -> Signal<T>,
     internal val changes: Flow<*>,
     internal val load: suspend (LoadSession) -> Unit,
 ) : CompositionInput<T> {
+    internal constructor(read: () -> Signal<T>, changes: Flow<*>, load: suspend (LoadSession) -> Unit) :
+        this(null, read, changes, load)
+
     constructor(state: StateFlow<T>) : this({ Signal(Update(Availability.Available(state.value))) }, state, {})
 
-    fun optional(): Input<T?> = Input({
+    fun optional(): Input<T?> = Input(invalidation, {
         val state = read()
         val value = state.update.value.getOrNull()
         Signal(Update(Availability.Available(value), state.update.error), errors = state.errors)
     }, changes, load)
 
-    internal fun <U> pairWith(other: Input<U>): Input<Pair<T, U>> = Input({
+    private fun combinedInvalidation(other: Input<*>): (() -> Long)? {
+        val left = invalidation ?: return other.invalidation
+        val right = other.invalidation ?: return left
+        return { left() + right() }
+    }
+
+    internal fun <U> pairWith(other: Input<U>): Input<Pair<T, U>> = Input(combinedInvalidation(other), {
         val a = read()
         val b = other.read()
         val first = a.update.value
@@ -92,7 +102,12 @@ fun <T> Input(source: Source<T>, loads: Boolean = true): Input<T> {
         else -> null
     }
     val owner = (source as? MappedBucket<*, *>)?.original ?: source
-    return Input({ signal?.value ?: Signal(source.snapshots.value) }, signal ?: source.snapshots) { session ->
+    val invalidation = when (owner) {
+        is Bucket<*, *> -> owner.invalidation
+        is Composition<*> -> owner.invalidation
+        else -> null
+    }
+    return Input(invalidation, { signal?.value ?: Signal(source.snapshots.value) }, signal ?: source.snapshots) { session ->
         if (loads) session.visit(owner) {
             when (owner) {
                 is Composition<*> -> owner.load(session)
@@ -112,16 +127,35 @@ fun <T> Input(
     if (load != null) session.visit(id) { load(session.policy) }
 }
 
+// A synchronous key check may reset an input and call back into this graph.
+// Sample before taking the composition lock. Only the transform runs inside it.
+private typealias Evaluation<T> = (String, OperationId?) -> Signal<T>
+
+private fun <A> Input<A>.sample(): Signal<A>? {
+    val first = read()
+    if (first.idleInputs.size <= 1) return first
+    // A background publication can land between sibling reads.
+    val second = read()
+    return if (first == second || second == read()) second else null
+}
+
 /** Observes the declared inputs immediately. Close when the derived value is no longer needed. */
 class Composition<T> private constructor(
     private val input: Input<*>,
-    private val evaluate: (String, OperationId?) -> Signal<T>,
+    private val sample: () -> Evaluation<T>?,
 ) : Source<T>, AutoCloseable {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val lock = SynchronizedObject()
     private val instance = if (DIAGNOSTICS) Continuum.newId() else ""
     private val trace = if (DIAGNOSTICS) LoadTrace(lock) else null
-    private val output = Publication<T>(Update())
+    // Optional inputs may produce the same fallback in two sessions. Keep
+    // invalidation separate from availability and visible through nested graphs.
+    internal val invalidation = input.invalidation
+    private fun validate() {
+        val version = invalidation?.invoke() ?: return
+        if (output.checkpoint != version && scope.isActive) recompute()
+    }
+    private val output = Publication<T>(Update(), ::validate)
     private var revision = Revision()
     private var previousIdle = emptyList<Boolean>()
     private var activeLoads = 0
@@ -138,14 +172,28 @@ class Composition<T> private constructor(
         }
     }
 
-    private fun recompute() = synchronized(lock) {
-        val op = trace?.current()
-        val next = evaluate(instance, op)
-        val reset = next.revision.reset != revision.reset || (!snapshots.value.idle && next.update.idle) ||
-            previousIdle.indices.any { !previousIdle[it] && next.idleInputs[it] }
-        previousIdle = next.idleInputs
-        output.publish(next.update, reset, next.revision.refresh != revision.refresh, next.errors)
-        revision = next.revision
+    private fun recompute() {
+        while (true) {
+            val sequence = output.sequence
+            val version = invalidation?.invoke() ?: 0L
+            val evaluate = sample() ?: return
+            if (invalidation != null && invalidation() != version) continue
+            synchronized(lock) {
+                // A concurrent evaluation won while we sampled. Recheck the
+                // inputs rather than publishing an older combination over it.
+                if (sequence == output.sequence) {
+                    val next = evaluate(instance, trace?.current())
+                    if (sequence != output.sequence) return
+                    val reset = next.revision.reset != revision.reset || (!output.current.idle && next.update.idle) ||
+                        previousIdle.indices.any { !previousIdle[it] && next.idleInputs[it] }
+                    previousIdle = next.idleInputs
+                    val refresh = next.revision.refresh != revision.refresh || version != output.checkpoint
+                    revision = next.revision
+                    output.publish(next.update, reset, refresh, next.errors, checkpoint = version)
+                    return
+                }
+            }
+        }
     }
 
     override suspend fun load() = load(CompositionLoadPolicy.Automatic)
@@ -188,37 +236,28 @@ class Composition<T> private constructor(
             val bound = input.asInput()
             var previous: Signal<A>? = null
             var cached: Signal<T>? = null
-            return Composition(bound) { instance, op ->
-                var state = bound.read()
-                if (state == previous) return@Composition checkNotNull(cached)
-                // A background publication can land between sibling reads. Confirm the
-                // combined sample before invoking user code. Under continuous changes,
-                // keep the last result and let the next invalidation drive evaluation.
-                if (state.idleInputs.size > 1) {
-                    val second = bound.read()
-                    if (state != second) {
-                        if (second != bound.read()) return@Composition cached ?: Signal(Update())
-                        state = second
-                        if (state == previous) return@Composition checkNotNull(cached)
+            return Composition(bound) {
+                val state = bound.sample() ?: return@Composition null
+                fun(instance: String, op: OperationId?): Signal<T> {
+                    if (state == previous) return checkNotNull(cached)
+                    val errors = state.errors.toMutableList()
+                    val value = try {
+                        state.update.value.map(transform)
+                    } catch (error: Exception) {
+                        diagnostic("composition", op) {
+                            "transform ${error.status()} instance=$instance error=${error::class.simpleName}"
+                        }
+                        errors += error
+                        Availability.Unavailable
                     }
-                }
-                val errors = state.errors.toMutableList()
-                val value = try {
-                    state.update.value.map(transform)
-                } catch (error: Exception) {
-                    diagnostic("composition", op) {
-                        "transform ${error.status()} instance=$instance error=${error::class.simpleName}"
+                    diagnostic("composition", op, trace = true) {
+                        "evaluated instance=$instance available=${value.isAvailable} errors=${errors.size}"
                     }
-                    errors += error
-                    Availability.Unavailable
-                }
-                diagnostic("composition", op, trace = true) {
-                    "evaluated instance=$instance available=${value.isAvailable} errors=${errors.size}"
-                }
-                val update = Update(value, if (errors.isEmpty()) null else mapFailures(errors))
-                Signal(update, state.revision, errors, state.idleInputs).also {
-                    previous = state
-                    cached = it
+                    val update = Update(value, if (errors.isEmpty()) null else mapFailures(errors))
+                    return Signal(update, state.revision, errors, state.idleInputs).also {
+                        previous = state
+                        cached = it
+                    }
                 }
             }
         }

@@ -124,12 +124,12 @@ class CollectionParityTest {
 
     @Test fun seededNestedPagesAndRepeatedInvalidationsClearBothCursorAndValue() = bucketScenario {
         data class Feed(val name: String, val items: IdentifiedList<Int, Card>)
-        val events = MutableSharedFlow<Unit>()
+        val generation = MutableStateFlow(0)
         val local = PaginatedLocalSource.memory(
             initial = Available(Feed("seed", IdentifiedList(emptyList(), Card::id))),
-            invalidations = events,
         ) { old, page -> old.copy(items = old.items.appending(page.items)) }
         val original = Bucket(
+            invalidationKey = generation,
             local = local,
             remote = RemoteSource.initial(
                 first = { Page(Feed("first", IdentifiedList(cards, Card::id)), 2) },
@@ -146,12 +146,12 @@ class CollectionParityTest {
                 assertEquals("first", bucket.value.get().name)
                 assertEquals(50, bucket.value.get().items.lookup(2).get().code)
             }
-            events.emit(Unit)
+            generation.value++
             bucket.snapshots.first { it.idle }
             assertFalse(bucket.pagination.hasNextPage)
         }
         original.close()
-        events.subscriptionCount.first { it == 0 }
+        generation.subscriptionCount.first { it == 0 }
     }
 
     @Test fun removalLeavesAnAvailableEmptyCollection() = bucketScenario {

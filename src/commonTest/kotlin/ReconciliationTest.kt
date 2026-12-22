@@ -118,7 +118,6 @@ class ReconciliationTest {
         bucket.load()
         val result = bucket.mutation(Edits::confirm)()
         assertEquals(3, result)
-        assertFails { bucket.reset() }
         reject = false
         assertFails { bucket.mutation(Edits::fail)() }
         bucket.load(LoadPolicy.Local)
@@ -129,6 +128,12 @@ class ReconciliationTest {
         disk = Available(5)
         bucket.load(LoadPolicy.Local)
         assertEquals(5, bucket.value.get())
+
+        bucket.mutation(Edits::confirm)()
+        assertFails { bucket.reset() }
+        assertTrue(bucket.snapshots.value.idle)
+        bucket.load(LoadPolicy.Local)
+        assertEquals(Available(2), bucket.value)
     }
 
     @Test fun failedConfirmationRemainsVisibleUntilRefreshCommits() = bucketScenario {
@@ -161,7 +166,7 @@ class ReconciliationTest {
         }
     }
 
-    @Test fun failedResetWaitsForCanonicalResultOfConfirmedWrite() = bucketScenario {
+    @Test fun failedResetIgnoresLateConfirmationUntilTheNextRead() = bucketScenario {
         val writing = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
         var disk = 0
@@ -181,11 +186,13 @@ class ReconciliationTest {
         val edit = async { bucket.mutate(5) }
         writing.await()
         val reset = async(start = CoroutineStart.UNDISPATCHED) { runCatching { bucket.reset() } }
-        assertEquals(5, bucket.value.get())
+        assertTrue(bucket.snapshots.value.idle)
         release.complete(Unit)
         edit.await()
         assertTrue(reset.await().isFailure)
+        assertTrue(bucket.snapshots.value.idle)
         assertEquals(1, disk)
+        bucket.load(LoadPolicy.Local)
         assertEquals(1, bucket.value.get())
     }
 

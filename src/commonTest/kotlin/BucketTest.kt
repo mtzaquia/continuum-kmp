@@ -156,22 +156,30 @@ class BucketTest {
     }
 
     @Test fun invalidationClearsMemoryWithoutRestoringSeed() = bucketScenario {
-        val events = MutableSharedFlow<Unit>()
-        val original = Bucket(LocalSource.memory(3, events))
+        val generation = MutableStateFlow(0)
+        val original = Bucket(LocalSource.memory(3), invalidationKey = generation)
         val bucket = original.tested(::Mapped)
-        events.emit(Unit)
+        generation.value++
         bucket.snapshots.first { !it.value.isAvailable }
         bucket.load()
         assertEquals(Unavailable, bucket.value)
         original.close()
-        events.subscriptionCount.first { it == 0 }
+        generation.subscriptionCount.first { it == 0 }
     }
 
-    @Test fun customStoreInvalidationRestoresAfterFailureAndAcceptsAnotherEvent() = bucketScenario {
-        val events = MutableSharedFlow<Unit>()
+    @Test fun failedInvalidationStaysEmptyUntilAQueuedReadAndAcceptsAnotherKey() = bucketScenario {
+        val generation = MutableStateFlow(0)
         val firstReset = CompletableDeferred<Unit>()
         var resets = 0
-        val local = LocalSource.read({ Available(7) }, invalidations = events) { request ->
+        val reading = CompletableDeferred<Unit>()
+        val releaseRead = CompletableDeferred<Unit>()
+        val local = LocalSource.read({
+            if (firstReset.isCompleted) {
+                reading.complete(Unit)
+                releaseRead.await()
+            }
+            Available(7)
+        }) { request ->
             check(request == LocalWrite.Reset)
             if (++resets == 1) {
                 firstReset.await()
@@ -179,24 +187,30 @@ class BucketTest {
             }
             Unavailable // Retain the stored value for the next local read.
         }
-        Bucket(local).use { owner ->
+        Bucket(local, invalidationKey = generation).use { owner ->
             val bucket = owner.tested(::Mapped)
             bucket.load()
             val updates = bucket.updates.take(5).produceIn(this)
             assertEquals(Available(7), updates.receive().value)
 
-            events.emit(Unit)
+            generation.value++
             assertTrue(updates.receive().idle)
+            val queued = async(start = CoroutineStart.UNDISPATCHED) { bucket.load(LoadPolicy.Local) }
+            assertFalse(queued.isCompleted)
             firstReset.complete(Unit)
+            reading.await()
+            assertTrue(bucket.snapshots.value.idle)
+            releaseRead.complete(Unit)
+            queued.await()
             assertEquals(Available(7), updates.receive().value)
 
-            events.emit(Unit)
+            generation.value++
             assertTrue(updates.receive().idle)
             bucket.load(LoadPolicy.Local)
             assertEquals(Available(7), updates.receive().value)
             assertEquals(2, resets)
         }
-        events.subscriptionCount.first { it == 0 }
+        generation.subscriptionCount.first { it == 0 }
     }
 
     @Test fun invalidCommitFailsTheLoad() = bucketScenario {

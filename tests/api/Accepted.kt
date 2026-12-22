@@ -2,7 +2,6 @@ package consumer
 
 import com.mtzaquia.continuum.*
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 
 private data class Post(val id: Int, val title: String)
@@ -38,15 +37,20 @@ private suspend fun <Feed> editFeed(feed: Feed)
 }
 
 private fun customStores(
-    events: Flow<Unit>,
+    session: StateFlow<Int?>,
     read: suspend () -> Availability<List<Post>>,
     write: suspend (LocalWrite<List<Post>>) -> Availability<List<Post>>,
     writePage: suspend (PaginatedLocalWrite<List<Post>>) -> Availability<List<Post>>,
 ) {
     LocalSource.read(read, write)
-    LocalSource.read(read, invalidations = events, write = write)
+    Bucket(LocalSource.read(read, write), invalidationKey = session)
     PaginatedLocalSource.read(read, writePage)
-    PaginatedLocalSource.read(read, invalidations = events, write = writePage)
+    val pages = RemoteSource.initial({ Page(emptyList<Post>(), 1) }) { Page(emptyList<Post>()) }
+    Bucket(pages, PaginatedLocalSource.read(read, writePage), invalidationKey = session)
+    Bucket(pages, invalidationKey = session.invalidationKey { it != null }) { noChange<Int>() }
+    Bucket<Int>(invalidationKey = session)
+    Bucket(LocalPageSource.initial({ Page(emptyList<Post>(), 1) }) { Page(emptyList<Post>()) },
+        invalidationKey = session)
 }
 
 private suspend fun mappedFeeds() {

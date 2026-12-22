@@ -80,7 +80,11 @@ val <I, O> Mutating<Mutation<I, O>>.mutate: Mutation<I, O> get() = mutation { it
 
 /** Clear published state and pagination while keeping subscribers connected. */
 interface Resetting {
-    /** A custom store may retain data for the next load. Storage failures and cancellation propagate. */
+    /**
+     * Clear memory immediately, then finish reserved writes and reset storage.
+     * Failure or cancellation after clearing propagates without restoring the snapshot.
+     * New loads wait for cleanup and can read any data retained by the store.
+     */
     suspend fun reset()
 }
 
@@ -103,6 +107,7 @@ private class Frame<T>(
     val signal: Signal<T>,
     val sequence: Long = 0,
     val cache: ValueCache = ValueCache(),
+    val checkpoint: Long = 0,
 )
 
 // An edit and its stored result share a sequence. Compare the original values
@@ -116,35 +121,42 @@ internal class SnapshotView<T>(
     val updates: Flow<Update<T>>,
 )
 
+/** Select a stable key without waiting for a collector to copy the new state. */
+fun <T, K> StateFlow<T>.invalidationKey(select: (T) -> K): StateFlow<K> =
+    StateView(this, { select(value) })
+
 @OptIn(kotlinx.coroutines.ExperimentalForInheritanceCoroutinesApi::class)
-private class Projection<T, V>(
-    private val frames: StateFlow<Frame<T>>,
-    private val select: (Frame<T>) -> V,
+internal class StateView<V>(
+    private val changes: Flow<*>,
+    private val current: () -> V,
 ) : StateFlow<V> {
-    override val value get() = select(frames.value)
+    override val value get() = current()
     override val replayCache get() = listOf(value)
     override suspend fun collect(collector: FlowCollector<V>): Nothing {
-        frames.notifications().map { select(it) }.distinctUntilChanged().collect(collector)
+        changes.map { value }.distinctUntilChanged().collect(collector)
         error("StateFlow completed")
     }
 }
 
-internal class Publication<T>(initial: Update<T>) {
+internal class Publication<T>(initial: Update<T>, private val validate: () -> Unit = {}) {
     private val frames = MutableStateFlow(Frame(Signal(initial)))
     // Retain a backlog only while a subscriber is behind. Late collectors see one current outcome.
     private val events = MutableSharedFlow<Frame<T>>(replay = 1, extraBufferCapacity = Int.MAX_VALUE)
         .apply { tryEmit(frames.value) }
     private val direct = view { it.signal }
+    val current get() = frames.value.signal.update
+    val sequence get() = frames.value.sequence
+    val checkpoint get() = frames.value.checkpoint
     val snapshots = direct.snapshots
     val signal = direct.signal
     val updates = direct.updates
 
     fun publish(update: Update<T>, reset: Boolean = false, refresh: Boolean = false,
-                errors: List<Throwable> = listOfNotNull(update.error), keepValue: Boolean = false) {
+                errors: List<Throwable> = listOfNotNull(update.error), keepValue: Boolean = false, checkpoint: Long = 0) {
         val old = frames.value
         val prior = old.signal.revision
         val revision = Revision(if (reset) prior.reset + 1 else prior.reset, if (refresh) prior.refresh + 1 else prior.refresh)
-        commit(Frame(Signal(update, revision, errors), old.sequence + 1, if (keepValue) old.cache else ValueCache()))
+        commit(Frame(Signal(update, revision, errors), old.sequence + 1, if (keepValue) old.cache else ValueCache(), checkpoint))
     }
 
     fun adoptStored(update: Update<T>) {
@@ -157,7 +169,8 @@ internal class Publication<T>(initial: Update<T>) {
         val old = frames.value
         if (frame.cache !== old.cache) old.cache.retire()
         frames.value = frame
-        check(events.tryEmit(frame))
+        // An unconfined observer can synchronously invalidate this very frame.
+        if (frames.value === frame) check(events.tryEmit(frame))
     }
 
     fun <V> mapped(transform: (T) -> V): SnapshotView<V> {
@@ -170,9 +183,10 @@ internal class Publication<T>(initial: Update<T>) {
     }
 
     private fun <V> view(select: (Frame<T>) -> Signal<V>) = SnapshotView(
-        snapshots = Projection(frames) { select(it).update },
-        signal = Projection(frames, select),
+        snapshots = StateView(frames.notifications()) { validate(); select(frames.value).update },
+        signal = StateView(frames.notifications()) { validate(); select(frames.value) },
         updates = flow {
+            validate()
             var previous: Signal<V>? = null
             events.notifications().collect { frame ->
                 val next = select(frame)

@@ -61,7 +61,7 @@ class SourceOrderingTest {
         assertEquals(1, bucket.value.get())
     }
 
-    @Test fun reservedRefreshHidesAnOlderLocalResultAndFencesReset() = bucketScenario {
+    @Test fun reservedRefreshHidesAnOlderLocalResultAndFinishesAfterClearing() = bucketScenario {
         val reading = CompletableDeferred<Unit>()
         val releaseRead = CompletableDeferred<Unit>()
         val writing = CompletableDeferred<Unit>()
@@ -96,8 +96,9 @@ class SourceOrderingTest {
             assertTrue(bucket.isLoading)
             val reset = async(start = CoroutineStart.UNDISPATCHED) { bucket.reset() }
             assertFalse(reset.isCompleted)
-            releaseWrite.complete(Unit)
             remote.await()
+            assertFalse(bucket.isLoading)
+            releaseWrite.complete(Unit)
             reset.await()
             assertTrue(bucket.snapshots.value.idle)
             assertEquals(listOf<Availability<Int>>(Available(1), Unavailable), writes)
@@ -210,17 +211,18 @@ class SourceOrderingTest {
     }
 
     @Test fun invalidationCancelsActiveFetchButKeepsItsObservers() = bucketScenario {
-        val events = MutableSharedFlow<Unit>()
+        val generation = MutableStateFlow(0)
         val started = CompletableDeferred<Unit>()
         val original = Bucket(
             remote = RemoteSource.snapshot { if (started.complete(Unit)) awaitCancellation(); 3 },
-            local = LocalSource.memory(1, events),
+            local = LocalSource.memory(1),
+            invalidationKey = generation,
         )
         val bucket = original.tested(::Mapped)
         val updates = async(start = CoroutineStart.UNDISPATCHED) { bucket.updates.take(3).toList() }
         val load = async { bucket.load(LoadPolicy.Remote) }
         started.await()
-        events.emit(Unit)
+        generation.value++
         load.await()
         bucket.load()
         assertEquals(listOf(Update(Available(1)), Update(), Update(Available(3))), updates.await())
@@ -240,8 +242,10 @@ class SourceOrderingTest {
         assertNull(disk.get())
         val resetter: Resetting = bucket
         assertFailsWith<InconsistentStoredAvailability> { resetter.reset() }
-        assertNull(bucket.value.get())
+        assertEquals(Unavailable, bucket.value)
         assertNull(bucket.error)
+        bucket.load()
+        assertNull(bucket.value.get())
         inconsistent = false
         bucket.reset()
         assertEquals(Unavailable, disk)

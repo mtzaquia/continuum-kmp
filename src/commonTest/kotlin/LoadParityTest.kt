@@ -429,8 +429,12 @@ class LoadParityTest {
         val refresh = async { bucket.load(LoadPolicy.Remote) }
         network.await()
         val joined = async(start = CoroutineStart.UNDISPATCHED) { bucket.load() }
-        try { bucket.reset() } finally { release.complete(Unit) }
-        for (task in listOf(read, refresh, joined)) task.await()
+        try {
+            bucket.reset()
+            for (task in listOf(read, refresh, joined)) task.await()
+        } finally {
+            release.complete(Unit)
+        }
         assertFalse(bucket.isLoading)
         assertTrue(bucket.snapshots.value.idle)
     }

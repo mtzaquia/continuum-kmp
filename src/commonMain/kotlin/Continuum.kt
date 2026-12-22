@@ -36,7 +36,7 @@ internal class OperationId(val id: String) : AbstractCoroutineContextElement(Key
     companion object Key : CoroutineContext.Key<OperationId>
 }
 
-internal suspend fun operationContext(): CoroutineContext =
+internal suspend inline fun operationContext(): CoroutineContext =
     if (DIAGNOSTICS) currentCoroutineContext()[OperationId] ?: EmptyCoroutineContext else EmptyCoroutineContext
 
 internal suspend inline fun <V> operation(crossinline work: suspend () -> V): V {

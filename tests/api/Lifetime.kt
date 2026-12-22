@@ -44,7 +44,18 @@ private fun exerciseBinding(): WeakReference<Source<Int>> {
 private fun discardedView(original: LocalBucket<Int>): WeakReference<Payload> =
     WeakReference(Mapped(original, ::Payload).value.get())
 
+private fun observeKey(session: MutableStateFlow<Int>): WeakReference<Payload> {
+    val seed = Payload(3)
+    Bucket(LocalSource.memory(seed), invalidationKey = session)
+    return WeakReference(seed)
+}
+
 fun main() {
+    val session = MutableStateFlow(0)
+    expectReleased(observeKey(session))
+    session.value++
+    runBlocking { withTimeout(5000) { session.subscriptionCount.first { it == 0 } } }
+    println("Observed session releases discarded bucket and seed")
     val original = Bucket(LocalSource.memory(1))
     expectReleased(discardedView(original))
     val mapped = Mapped(original, ::Payload)

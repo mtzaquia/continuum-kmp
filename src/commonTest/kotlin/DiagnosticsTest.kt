@@ -89,7 +89,7 @@ class DiagnosticsTest {
                 assertContains(text, "quoted\\\"\\n\\\\title")
                 assertContains(text, "error=IllegalStateException")
                 assertContains(text, "stale-after=unlimited")
-                assertContains(text, "local=memory remote=true paginated=true invalidation=false")
+                assertContains(text, "local=memory remote=true paginated=true invalidationKey=false")
                 assertContains(text, "next-page=true")
             } else assertTrue(lines.value.isEmpty())
         }

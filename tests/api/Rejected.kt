@@ -10,6 +10,11 @@ private class Edits(scope: MutationScope<Int>) {
 private val Mutating<Edits>.add get() = mutation(Edits::add)
 
 private suspend fun invalid() {
+    val events = kotlinx.coroutines.flow.MutableSharedFlow<Unit>()
+    Bucket<Int>(invalidationKey = events) // reject
+    LocalSource.memory(1, invalidations = events) // reject
+    LocalSource.read({ Availability.Available(1) }, invalidations = events) { Availability.Unavailable } // reject
+    PaginatedLocalSource.list<Int>(invalidations = events) // reject
     val local = Bucket<Int>()
     val named = Bucket(LocalSource.memory(0), mutations = ::Edits)
     val mapped = Mapped(named) { it.toString() }

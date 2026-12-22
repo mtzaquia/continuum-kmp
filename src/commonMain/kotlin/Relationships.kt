@@ -34,6 +34,8 @@ private class Relationship<Item, Root : Collection<Item>, ID, Related>(
     private val trace = if (DIAGNOSTICS) LoadTrace(lock) else null
     private val output = MutableStateFlow(Signal<ResolvedSnapshot<Root, ID, Related>>(Update()))
     private var root: Signal<Root>? = null
+    private var checkpoint = -1L
+    private var observation = 0L
     private var entries = mapOf<ID, Lookup<Related>>()
     private var remaining = 0
     private var pending: CompletableDeferred<Unit>? = null
@@ -50,7 +52,12 @@ private class Relationship<Item, Root : Collection<Item>, ID, Related>(
         }
     }
 
-    fun input() = Input({ output.value }, output) { session ->
+    private fun validate() {
+        val version = source.invalidation?.invoke() ?: return
+        if (synchronized(lock) { version != checkpoint } && scope.isActive) observe()
+    }
+
+    fun input() = Input(source.invalidation, { validate(); output.value }, output) { session ->
         session.visit(this) {
             if (trace == null) load(session) else trace.track { load(session) }
         }
@@ -75,43 +82,61 @@ private class Relationship<Item, Root : Collection<Item>, ID, Related>(
     }
 
     private fun observe(retry: Map<ID, Lookup<Related>> = emptyMap()) {
-        val tasks = synchronized(lock) {
+        // Reading a keyed root can synchronously clear a parent composition.
+        // Never hold the relationship lock across that read.
+        while (true) {
+            val before = synchronized(lock) { observation }
+            val version = source.invalidation?.invoke() ?: 0L
             val current = source.read()
-            val old = root
-            if (old == current && retry.isEmpty()) {
-                if (remaining == 0 && pending != null) publish(current)
-                return
-            }
-            root = current
-            val reset = old?.revision?.reset != current.revision.reset || !current.update.value.isAvailable
-            val keep = !reset && old.revision == current.revision
-            val next = linkedMapOf<ID, Lookup<Related>>()
-            val start = mutableListOf<Job>()
-            val value = current.update.value
-            if (value is Availability.Available) {
-                for (element in value.value) {
-                    val key = id(element)
-                    if (key !in next) {
-                        val cached = entries[key]
-                        val retrying = keep && cached != null && retry[key] === cached
-                        next[key] = if (keep && cached != null && !retrying) cached
-                        else lookup(key, retrying, trace?.current()).also { start += it.task }
-                    }
+            if (source.invalidation != null && source.invalidation() != version) continue
+            val tasks = synchronized(lock) {
+                if (before != observation) return@synchronized null
+                reconcile(current, version, retry)
+            } ?: continue
+            tasks.forEach { it.start() }
+            return
+        }
+    }
+
+    private fun reconcile(
+        current: Signal<Root>, version: Long, retry: Map<ID, Lookup<Related>>,
+    ): List<Job> {
+        val invalidated = version != checkpoint
+        val old = root
+        if (!invalidated && old == current && retry.isEmpty()) {
+            if (remaining == 0 && pending != null) publish(current)
+            return emptyList()
+        }
+        observation++
+        checkpoint = version
+        root = current
+        val reset = invalidated || old?.revision?.reset != current.revision.reset || !current.update.value.isAvailable
+        val keep = !reset && old.revision == current.revision
+        val next = linkedMapOf<ID, Lookup<Related>>()
+        val start = mutableListOf<Job>()
+        val value = current.update.value
+        if (value is Availability.Available) {
+            for (element in value.value) {
+                val key = id(element)
+                if (key !in next) {
+                    val cached = entries[key]
+                    val retrying = keep && cached != null && retry[key] === cached
+                    next[key] = if (keep && cached != null && !retrying) cached
+                    else lookup(key, retrying, trace?.current()).also { start += it.task }
                 }
             }
-            val removed = entries.filter { (key, entry) -> next[key] !== entry }
-            entries = next
-            removed.values.forEach { it.task.cancel() }
-            if (reset) {
-                failure = null
-                output.value = Signal(Update(), Revision(output.value.revision.reset + 1))
-            }
-            remaining = entries.values.count { it.result == null }
-            if (remaining > 0 && pending == null) pending = CompletableDeferred()
-            publish(current)
-            start
         }
-        tasks.forEach { it.start() }
+        val removed = entries.filter { (key, entry) -> next[key] !== entry }
+        entries = next
+        removed.values.forEach { it.task.cancel() }
+        if (reset) {
+            failure = null
+            output.value = Signal(Update(), Revision(output.value.revision.reset + 1))
+        }
+        remaining = entries.values.count { it.result == null }
+        if (remaining > 0 && pending == null) pending = CompletableDeferred()
+        publish(current)
+        return start
     }
 
     private fun lookup(key: ID, retry: Boolean, op: OperationId?): Lookup<Related> {
@@ -120,7 +145,11 @@ private class Relationship<Item, Root : Collection<Item>, ID, Related>(
             val attempt = if (DIAGNOSTICS) Continuum.newId() else ""
             diagnostic("relationship", op, trace = true) { "resolving lookup=$attempt retry=$retry" }
             val result = runCatching {
-                val value = withContext(Dispatchers.Default) { runCatching { resolve(key) } }.getOrThrow()
+                val value = withContext(Dispatchers.Default) {
+                    validate()
+                    ensureActive()
+                    runCatching { resolve(key) }
+                }.getOrThrow()
                 ensureActive()
                 value
             }
@@ -129,6 +158,7 @@ private class Relationship<Item, Root : Collection<Item>, ID, Related>(
                 if (failure == null) "resolved lookup=$attempt"
                 else "lookup ${failure.status()} lookup=$attempt error=${failure::class.simpleName}"
             }
+            validate()
             ensureActive()
             val complete = synchronized(lock) {
                 if (entries[key] !== entry) return@launch

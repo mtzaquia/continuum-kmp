@@ -1,7 +1,7 @@
 package com.mtzaquia.continuum
 
 import kotlinx.coroutines.*
-import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.selects.select
 
 /** Each reset starts a new lane. Endpoints in older lanes may finish but have lost publication rights. */
 internal class Mutations<T>(private val state: BucketState<T>, private val loads: Loading<T>) {
@@ -9,19 +9,24 @@ internal class Mutations<T>(private val state: BucketState<T>, private val loads
         currentCoroutineContext().ensureActive()
         state.scope.ensureActive()
         val done = CompletableDeferred<Unit>()
-        val (lane, previous) = state.gate.withLock {
+        val (lane, previous) = state.locked {
             val lane = state.lane
             (lane to lane.tail).also { lane.tail = done }
         }
         state.log("mutation") { "requested $name queued=${previous != null}" }
         // A cancelled waiter must not let its successor jump over an unfinished predecessor.
-        withContext(NonCancellable) { previous?.await() }
+        if (previous != null) withContext(NonCancellable) {
+            select<Unit> {
+                lane.revoked.onAwait { throw CancellationException("Mutation superseded") }
+                previous.onAwait { }
+            }
+        }
         return try {
             currentCoroutineContext().ensureActive()
-            state.gate.withLock { requireOwner(lane) }
+            state.locked { requireOwner(lane) }
             val result = Execution(lane, name).action()
             currentCoroutineContext().ensureActive()
-            state.gate.withLock {
+            state.locked {
                 lane.rollback = null
                 state.log("mutation") { "completed $name ${state.published.summary()}" }
             }
@@ -36,9 +41,10 @@ internal class Mutations<T>(private val state: BucketState<T>, private val loads
     }
 
     private suspend fun finish(lane: Lane<T>, done: CompletableDeferred<Unit>) = withContext(NonCancellable) {
-        state.gate.withLock {
+        state.locked {
             if (lane.tail === done) lane.tail = null
-            lane.reset = null
+            lane.editRead = null
+            lane.rollback = null
             done.complete(Unit)
         }
     }
@@ -48,61 +54,75 @@ internal class Mutations<T>(private val state: BucketState<T>, private val loads
         state.scope.ensureActive()
     }
 
-    suspend fun reset(): Unit = coroutineScope {
-        val done = CompletableDeferred<Unit>()
-        val job = currentCoroutineContext().job
-        val (lane, mark) = state.afterCommit {
-            state.scope.ensureActive()
+    suspend fun reset() {
+        val reset = state.explicitReset {
             state.log("mutation") { "requested reset" }
-            loads.supersede("reset")
-            val mark = state.staleMark
-            val old = state.lane
-            val next = Lane(old.rollback ?: Rollback(state.published))
-            next.reset = job
-            next.tail = done
-            state.lane = next
-            old.reset?.cancel()
-            state.clear()
-            next to mark
+            beginReset()
         }
-        var committing = false
-        try {
-            if (state.store != null) {
-                val previous = checkNotNull(lane.rollback)
-                val stored = previous.stored ?: try { state.read() } catch (failure: Exception) {
-                    state.failure("read-before-reset", failure)
-                    null
-                }
+        completeReset(reset)
+    }
+
+    // Called with the state lock held. Clearing is synchronous even for a
+    // getter. The new lane holds later operations behind asynchronous cleanup.
+    fun invalidate() {
+        val reset = beginReset()
+        state.scope.launch {
+            try {
+                state.perform("invalidation") { completeReset(reset) }
+            } catch (_: Exception) {
                 ensureActive()
-                state.gate.withLock {
-                    requireOwner(lane)
-                    state.beginCommit()
-                    committing = true
-                }
-                // A retaining store must see the committed snapshot before reset.
-                if (previous.stored != null) {
-                    restore(previous.stored)
-                    lane.rollback = previous.copy(stored = null)
-                    ensureActive()
-                }
-                state.write(PaginatedLocalWrite.Reset)
-                lane.rollback = previous.copy(stored = stored)
             }
-            ensureActive()
-            state.gate.withLock {
+        }
+    }
+
+    private class Reset<T>(val lane: Lane<T>, val done: CompletableDeferred<Unit>, val mark: StaleMark?)
+
+    private fun beginReset(): Reset<T> {
+        val old = state.lane
+        val reset = Reset(Lane(old.rollback), CompletableDeferred(), state.staleMark)
+        reset.lane.tail = reset.done
+        state.lane = reset.lane
+        state.invalidate {
+            loads.supersede("reset")
+            old.editRead?.cancel()
+        }
+        old.revoked.complete(Unit)
+        return reset
+    }
+
+    private suspend fun completeReset(reset: Reset<T>) {
+        val lane = reset.lane
+        try {
+            if (state.store != null) resetStorage(lane)
+            currentCoroutineContext().ensureActive()
+            state.locked {
                 requireOwner(lane)
-                state.clearMark(mark)
-                state.publish(state.published.copy(unsaved = false))
+                state.clearMark(reset.mark)
                 state.log("mutation") { "completed reset" }
-                lane.rollback = null
-                if (committing) state.finishCommit()
             }
-        } catch (failure: Throwable) {
-            rollback(lane, committing)
-            ensureActive()
-            throw failure
         } finally {
-            finish(lane, done)
+            finish(lane, reset.done)
+        }
+    }
+
+    private suspend fun resetStorage(lane: Lane<T>) {
+        // A cancelled caller still owes the store an undo. A newer reset can take
+        // over before reservation, or wait for our protected undo to finish.
+        withContext(NonCancellable) {
+            state.afterCommit(verify = { requireOwner(lane) }) { state.beginCommit() }
+        }
+        try {
+            withContext(NonCancellable) {
+                lane.rollback?.let { checkpoint ->
+                    checkpoint.stored?.let { restore(it) }
+                    checkpoint.stored = null
+                }
+            }
+            currentCoroutineContext().ensureActive()
+            state.locked { requireOwner(lane) }
+            state.write(PaginatedLocalWrite.Reset)
+        } finally {
+            withContext(NonCancellable) { state.locked { state.finishCommit() } }
         }
     }
 
@@ -115,15 +135,14 @@ internal class Mutations<T>(private val state: BucketState<T>, private val loads
         }
     }
 
-    private suspend fun rollback(lane: Lane<T>, committing: Boolean = false) = withContext(NonCancellable) {
-        val stored = state.gate.withLock {
+    private suspend fun rollback(lane: Lane<T>) = withContext(NonCancellable) {
+        val stored = state.locked {
             if (state.lane !== lane) return@withContext
             val previous = lane.rollback ?: return@withContext
             lane.rollback = null
             state.publish(previous.published)
             state.log("mutation", trace = true) { "restored prior publication" }
-            if (previous.stored != null && !committing) state.beginCommit()
-            if (previous.stored == null && committing) state.finishCommit()
+            if (previous.stored != null) state.beginCommit()
             previous.stored
         }
         if (stored != null) {
@@ -132,19 +151,19 @@ internal class Mutations<T>(private val state: BucketState<T>, private val loads
             } catch (_: Exception) {
                 // The store failure has been reported. Preserve the original mutation error.
             } finally {
-                state.gate.withLock { state.finishCommit() }
+                state.locked { state.finishCommit() }
             }
         }
     }
 
     private inner class Execution(private val lane: Lane<T>, private val name: String) : MutationExecution<T> {
-        private suspend fun step(message: String) = state.log("mutation", trace = true) { message }
+        private suspend inline fun step(message: String) = state.log("mutation", trace = true) { message }
         override suspend fun noChange() = step("skipped edit reason=no-change")
 
         override suspend fun <O> endpoint(operation: suspend () -> O): O = commitCallback {
             // A reset may have revoked this edit while the worker was waiting to start.
             currentCoroutineContext().ensureActive()
-            state.gate.withLock { requireOwner(lane) }
+            state.locked { requireOwner(lane) }
             state.log("mutation", trace = true) { "endpoint started operation=$name" }
             operation()
         }
@@ -156,23 +175,31 @@ internal class Mutations<T>(private val state: BucketState<T>, private val loads
                 val current = state.published.update.value
                 if (current !is Availability.Available) return step("skipped edit reason=missing-snapshot")
                 val result = edit(current.value) ?: return step("skipped edit reason=missing-entry")
-                loads.supersede(name)
+                loads.supersede(name, currentCoroutineContext()[OperationId])
+                requireOwner(lane)
                 result
             }
-            val stored = if (state.store == null) null else state.read()
+            val stored = if (state.store == null) null else coroutineScope {
+                state.locked {
+                    requireOwner(lane)
+                    lane.editRead = coroutineContext.job
+                }
+                state.read()
+            }
             currentCoroutineContext().ensureActive()
-            state.gate.withLock {
+            state.locked {
                 requireOwner(lane)
                 lane.rollback = Rollback(state.published)
                 publish(proposed, confirmed = false)
                 step("published optimistic edit")
             }
             persist(proposed, stored)
+            state.locked { requireOwner(lane) }
         }
 
         override suspend fun acknowledge() = withContext(NonCancellable) {
-            state.gate.withLock {
-                if (state.lane !== lane) return@withLock
+            state.locked {
+                if (state.lane !== lane) return@locked
                 lane.rollback = null
                 step("acknowledged optimistic edit")
             }
@@ -184,7 +211,8 @@ internal class Mutations<T>(private val state: BucketState<T>, private val loads
             val proposed = withContext(NonCancellable) {
                 state.ifOwnedAfterCommit(lane) {
                     val result = edit(state.published.update.value)
-                    loads.supersede(name)
+                    loads.supersede(name, currentCoroutineContext()[OperationId])
+                    if (state.lane !== lane) return@ifOwnedAfterCommit null
                     publish(result, confirmed = true)
                     step("published confirmation")
                     lane.rollback = null
@@ -210,20 +238,21 @@ internal class Mutations<T>(private val state: BucketState<T>, private val loads
         private suspend fun persist(value: Availability<T>, prior: Availability<T>?, confirmed: Boolean = false) {
             var committed: Availability<T>? = null
             try {
-                committed = if (state.store == null) value else state.write(PaginatedLocalWrite.Replace(value))
+                committed = if (state.store == null) value else state.write(PaginatedLocalWrite.Replace(value), owner = lane)
             } catch (failure: Exception) {
                 if (!confirmed) throw failure
-                // The commit barrier still protects this lane. Keep the confirmed publication
-                // and request validation before a waiting reset or load can proceed.
-                state.markStale()
+                if (state.locked { state.lane !== lane }) return
+                withContext(NonCancellable) {
+                    state.locked { if (state.lane === lane) state.markStale() }
+                }
                 state.persistenceFailure("persist-confirmation", failure)
                 currentCoroutineContext().ensureActive()
             } finally {
                 withContext(NonCancellable) {
-                    state.gate.withLock {
+                    state.locked {
                         committed?.let {
-                            lane.rollback = lane.rollback?.copy(stored = prior)
-                            state.adoptStored(it)
+                            lane.rollback?.stored = prior
+                            if (state.lane === lane) state.adoptStored(it)
                         }
                         state.finishCommit()
                     }

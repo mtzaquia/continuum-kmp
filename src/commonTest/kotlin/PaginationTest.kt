@@ -11,10 +11,10 @@ class PaginationTest {
     private data class Message(val id: Int, val text: String)
 
     @Test fun customPageStoreInvalidationDropsRowsAndRestartsRemotePaging() = bucketScenario {
-        val events = MutableSharedFlow<Unit>()
+        val generation = MutableStateFlow(0)
         var disk: Availability<List<Int>> = Unavailable
         var resets = 0
-        val local = PaginatedLocalSource.read({ disk }, invalidations = events) { request ->
+        val local = PaginatedLocalSource.read({ disk }) { request ->
             disk = when (request) {
                 is PaginatedLocalWrite.InitialPage -> Available(request.value)
                 is PaginatedLocalWrite.NextPage -> Available(disk.get() + request.value)
@@ -30,7 +30,7 @@ class PaginationTest {
             first = { Page(listOf(1), 2) },
             next = { Page(listOf(it), it + 1) },
         )
-        Bucket(remote, local).use { owner ->
+        Bucket(remote, local, invalidationKey = generation).use { owner ->
             val bucket = owner.tested(::Mapped)
             bucket.load()
             bucket.loadNext()
@@ -38,7 +38,7 @@ class PaginationTest {
             assertEquals(Available(listOf(1, 2)), updates.receive().value)
             assertTrue(bucket.pagination.hasNextPage)
 
-            events.emit(Unit)
+            generation.value++
             assertTrue(updates.receive().idle)
             assertFalse(bucket.pagination.hasNextPage)
             bucket.load(LoadPolicy.Local)

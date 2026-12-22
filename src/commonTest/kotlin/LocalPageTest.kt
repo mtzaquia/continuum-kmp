@@ -95,20 +95,19 @@ class LocalPageTest {
 
     @Test fun nestedPagesKeepSiblingsAndInvalidateTogether() = bucketScenario {
         data class Feed(val title: String, val rows: List<Int>)
-        val events = MutableSharedFlow<Unit>()
+        val generation = MutableStateFlow(0)
         val query = LocalPageSource.initial(
             { Page(Feed("first", listOf(1)), 2) },
             append = { current, page -> current.copy(rows = current.rows + page.rows) },
-            invalidations = events,
             next = { Page(Feed("next", listOf(it)), 3) },
         )
-        Bucket(local = query).use { original ->
+        Bucket(local = query, invalidationKey = generation).use { original ->
             val bucket = original.tested(::Mapped)
             bucket.load()
             bucket.loadNext()
             assertEquals(Feed("first", listOf(1, 2)), bucket.value.get())
             assertTrue(bucket.pagination.hasNextPage)
-            events.emit(Unit)
+            generation.value++
             bucket.snapshots.first { it.idle }
             assertFalse(bucket.pagination.hasNextPage)
             bucket.load()

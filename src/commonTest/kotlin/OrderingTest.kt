@@ -5,7 +5,7 @@ import kotlinx.coroutines.*
 import kotlin.test.*
 
 class OrderingTest {
-    @Test fun failedResetDuringEditRestoresBothOriginals() = bucketScenario {
+    @Test fun failedResetDuringEditUndoesOnlyTheUnconfirmedStoredValue() = bucketScenario {
         var disk: Availability<Int> = Available(9)
         val entered = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
@@ -28,14 +28,14 @@ class OrderingTest {
         entered.await()
         assertEquals(12, disk.get())
         assertFailsWith<IllegalStateException> { bucket.reset() }
-        assertEquals(9, bucket.value.get())
+        assertTrue(bucket.snapshots.value.idle)
         assertEquals(8, disk.get())
         release.complete(Unit)
         assertEquals("rejected", edit.await().exceptionOrNull()?.message)
-        assertEquals(9, bucket.value.get())
+        assertTrue(bucket.snapshots.value.idle)
     }
 
-    @Test fun cancelledResetRestoresStorageAndCursor() = bucketScenario {
+    @Test fun cancelledResetDoesNotUndoCommittedStorageOrRestoreCursor() = bucketScenario {
         var disk: Availability<List<Int>> = Unavailable
         val clearing = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
@@ -59,12 +59,11 @@ class OrderingTest {
         release.complete(Unit)
         reset.join()
         assertTrue(reset.isCancelled)
-        assertEquals(listOf(1), bucket.value.get())
-        assertEquals(disk, bucket.value)
-        assertEquals(listOf<Availability<List<Int>>>(Available(listOf(1)), Unavailable, Available(listOf(1))), writes)
-        assertTrue(bucket.pagination.hasNextPage)
-        bucket.loadNext()
-        assertEquals(listOf(1, 2), bucket.value.get())
+        assertTrue(bucket.snapshots.value.idle)
+        assertEquals(Unavailable, disk)
+        assertEquals(listOf<Availability<List<Int>>>(Available(listOf(1)), Unavailable), writes)
+        assertFalse(bucket.pagination.hasNextPage)
+        assertFailsWith<InitialPageNotLoaded> { bucket.loadNext() }
     }
 
     @Test fun automaticMissJoinsAnAlreadyFailedForcedRefresh() = bucketScenario {
@@ -227,37 +226,50 @@ class OrderingTest {
         val first = async { bucket.mutate(1) }
         started.await()
         val second = async(start = CoroutineStart.UNDISPATCHED) { bucket.mutate(2) }
+        val waiting = async(start = CoroutineStart.UNDISPATCHED) { bucket.load() }
         bucket.reset()
-        reply.complete(Unit)
+        try {
+            waiting.await()
+        } finally {
+            reply.complete(Unit)
+        }
         assertEquals(10, first.await())
         assertFailsWith<CancellationException> { second.await() }
         assertEquals(listOf(1), planned)
         assertFalse(bucket.isLoaded)
     }
 
-    @Test fun overlappingResetsInheritErrorSnapshotAndCursor() = bucketScenario {
-        val reading = CompletableDeferred<Unit>()
-        var reads = 0
-        var loads = 0
+    @Test fun overlappingResetsDuringAReservedWriteKeepMemoryClear() = bucketScenario {
+        val writing = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val writes = mutableListOf<LocalWrite<Int>>()
         val bucket = Bucket(
-            remote = RemoteSource.initial(
-                first = { check(++loads == 1) { "refresh" }; Page(listOf(1), 2) },
-                next = { Page(listOf(it), null) },
-            ),
-            local = PaginatedLocalSource.read({
-                if (++reads == 1) { reading.complete(Unit); awaitCancellation() }
-                Available(listOf(1))
-            }) { check(it !is PaginatedLocalWrite.Reset); it.payload },
+            remote = RemoteSource.snapshot { 1 },
+            local = LocalSource.read({ Available(9) }) { request ->
+                writes += request
+                check(request != LocalWrite.Reset)
+                writing.complete(Unit)
+                release.await()
+                request.payload
+            },
         ).tested(::Mapped)
-        bucket.load(LoadPolicy.Remote)
-        bucket.load(LoadPolicy.Remote)
-        val first = async { bucket.reset() }
-        reading.await()
-        assertFalse(bucket.isLoaded)
-        assertFailsWith<IllegalStateException> { bucket.reset() }
+        bucket.load()
+        val load = async { bucket.load(LoadPolicy.Remote) }
+        writing.await()
+        val first = async(start = CoroutineStart.UNDISPATCHED) { bucket.reset() }
+        val waiting = async(start = CoroutineStart.UNDISPATCHED) { bucket.load() }
+        val second = async(start = CoroutineStart.UNDISPATCHED) { runCatching { bucket.reset() } }
+        try {
+            load.await()
+            waiting.await()
+            assertTrue(bucket.snapshots.value.idle)
+            assertFalse(bucket.isLoading)
+        } finally {
+            release.complete(Unit)
+        }
         assertFailsWith<CancellationException> { first.await() }
-        assertEquals(listOf(1), bucket.value.get())
-        assertTrue(bucket.pagination.hasNextPage)
-        assertEquals("refresh", bucket.error?.message)
+        assertIs<IllegalStateException>(second.await().exceptionOrNull())
+        assertTrue(bucket.snapshots.value.idle)
+        assertEquals(listOf<LocalWrite<Int>>(LocalWrite.Replace(Available(1)), LocalWrite.Reset), writes)
     }
 }

@@ -1,0 +1,123 @@
+{
+  "formatVersion": "1.1",
+  "component": {
+    "url": "../../continuum/0.0.10/continuum-0.0.10.module",
+    "group": "io.github.mtzaquia",
+    "module": "continuum",
+    "version": "0.0.10",
+    "attributes": {
+      "org.gradle.status": "release"
+    }
+  },
+  "createdBy": {
+    "gradle": {
+      "version": "9.8.1"
+    }
+  },
+  "variants": [
+    {
+      "name": "androidApiElements-published",
+      "attributes": {
+        "org.gradle.category": "library",
+        "org.gradle.jvm.environment": "android",
+        "org.gradle.libraryelements": "aar",
+        "org.gradle.usage": "java-api",
+        "org.jetbrains.kotlin.platform.type": "androidJvm"
+      },
+      "dependencies": [
+        {
+          "group": "org.jetbrains.kotlinx",
+          "module": "kotlinx-coroutines-core",
+          "version": {
+            "requires": "1.11.0"
+          }
+        },
+        {
+          "group": "org.jetbrains.kotlin",
+          "module": "kotlin-stdlib",
+          "version": {
+            "requires": "2.5.0"
+          }
+        }
+      ],
+      "files": [
+        {
+          "name": "continuum.aar",
+          "url": "continuum-android-0.0.10.aar",
+          "size": 428226,
+          "sha512": "d485558b14c89184632d87837de6aa052731f8e7504942197957e684973497513b35f6c29adb455b99c2cc3e431146023011535cdbbbee7dc82535963ac9947b",
+          "sha256": "6290ab7fe5bed72c8fc23250ef98ed74b349084a2cda37881a73dfc2b8ae82fb",
+          "sha1": "f150aaba5287df5c085db73393c75343478b5dd6",
+          "md5": "cca228293345bb0e0e0c0e6ad139f0dc"
+        }
+      ]
+    },
+    {
+      "name": "androidRuntimeElements-published",
+      "attributes": {
+        "org.gradle.category": "library",
+        "org.gradle.jvm.environment": "android",
+        "org.gradle.libraryelements": "aar",
+        "org.gradle.usage": "java-runtime",
+        "org.jetbrains.kotlin.platform.type": "androidJvm"
+      },
+      "dependencies": [
+        {
+          "group": "org.jetbrains.kotlinx",
+          "module": "kotlinx-coroutines-core",
+          "version": {
+            "requires": "1.11.0"
+          }
+        },
+        {
+          "group": "org.jetbrains.kotlin",
+          "module": "kotlin-stdlib",
+          "version": {
+            "requires": "2.5.0"
+          }
+        },
+        {
+          "group": "org.jetbrains.kotlinx",
+          "module": "atomicfu",
+          "version": {
+            "requires": "0.33.0"
+          }
+        }
+      ],
+      "files": [
+        {
+          "name": "continuum.aar",
+          "url": "continuum-android-0.0.10.aar",
+          "size": 428226,
+          "sha512": "d485558b14c89184632d87837de6aa052731f8e7504942197957e684973497513b35f6c29adb455b99c2cc3e431146023011535cdbbbee7dc82535963ac9947b",
+          "sha256": "6290ab7fe5bed72c8fc23250ef98ed74b349084a2cda37881a73dfc2b8ae82fb",
+          "sha1": "f150aaba5287df5c085db73393c75343478b5dd6",
+          "md5": "cca228293345bb0e0e0c0e6ad139f0dc"
+        }
+      ]
+    },
+    {
+      "name": "androidSourcesElements-published",
+      "attributes": {
+        "org.gradle.category": "documentation",
+        "org.gradle.dependency.bundling": "external",
+        "org.gradle.docstype": "sources",
+        "org.gradle.jvm.environment": "android",
+        "org.gradle.libraryelements": "jar",
+        "org.gradle.usage": "java-runtime",
+        "org.jetbrains.kotlin.platform.type": "androidJvm"
+      },
+      "files": [
+        {
+          "name": "continuum-android-0.0.10-sources.jar",
+          "url": "continuum-android-0.0.10-sources.jar",
+          "size": 31825,
+          "sha512": "b7b489ffc82d7eaa79ac10e1d90efa9a75e327073f04af58510e26595ff77486a386d23b300b9f208810b38f0c11dd9ab9af13f8d603a96fab3b5f6082debf46",
+          "sha256": "1b264a01dbeccfa41b856d4645271de62b8bd660535626c7e28e6a9fc20ce5a9",
+          "sha1": "49fba4878e9f8c2b531590653fbd62084c5405c7",
+          "md5": "955ce1b158f1a299537e77385e15f55e"
+        }
+      ]
+    }
+  ]
+}

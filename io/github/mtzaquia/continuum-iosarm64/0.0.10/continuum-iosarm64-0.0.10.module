@@ -1,0 +1,130 @@
+{
+  "formatVersion": "1.1",
+  "component": {
+    "url": "../../continuum/0.0.10/continuum-0.0.10.module",
+    "group": "io.github.mtzaquia",
+    "module": "continuum",
+    "version": "0.0.10",
+    "attributes": {
+      "org.gradle.status": "release"
+    }
+  },
+  "createdBy": {
+    "gradle": {
+      "version": "9.8.1"
+    }
+  },
+  "variants": [
+    {
+      "name": "iosArm64ApiElements-published",
+      "attributes": {
+        "org.gradle.category": "library",
+        "org.gradle.jvm.environment": "non-jvm",
+        "org.gradle.usage": "kotlin-api",
+        "org.jetbrains.kotlin.native.target": "ios_arm64",
+        "org.jetbrains.kotlin.platform.type": "native"
+      },
+      "dependencies": [
+        {
+          "group": "org.jetbrains.kotlinx",
+          "module": "kotlinx-coroutines-core",
+          "version": {
+            "requires": "1.11.0"
+          }
+        },
+        {
+          "group": "org.jetbrains.kotlin",
+          "module": "kotlin-stdlib",
+          "version": {
+            "requires": "2.5.0"
+          }
+        },
+        {
+          "group": "org.jetbrains.kotlinx",
+          "module": "atomicfu",
+          "version": {
+            "requires": "0.33.0"
+          }
+        }
+      ],
+      "files": [
+        {
+          "name": "continuum-iosArm64Main-0.0.10.klib",
+          "url": "continuum-iosarm64-0.0.10.klib",
+          "size": 310804,
+          "sha512": "de6daf3e65630f00cea53049f87dd8f1cb1ed19c0e8c3846bed3c7fe24e1c107e39551b23d558baa11e2940552a17c5ead6e269cf2f5985500fbb5727019637d",
+          "sha256": "55842167128db1430e93c726daf154579eb5459e1106859e8db0f0aa19216441",
+          "sha1": "ea1adec975fe437bb4cd8a75bab47fd813ea61b2",
+          "md5": "26826b7905665bde808cf2145ffb2ed6"
+        }
+      ]
+    },
+    {
+      "name": "iosArm64SourcesElements-published",
+      "attributes": {
+        "org.gradle.category": "documentation",
+        "org.gradle.dependency.bundling": "external",
+        "org.gradle.docstype": "sources",
+        "org.gradle.jvm.environment": "non-jvm",
+        "org.gradle.usage": "kotlin-runtime",
+        "org.jetbrains.kotlin.native.target": "ios_arm64",
+        "org.jetbrains.kotlin.platform.type": "native"
+      },
+      "files": [
+        {
+          "name": "continuum-iosarm64-0.0.10-sources.jar",
+          "url": "continuum-iosarm64-0.0.10-sources.jar",
+          "size": 31847,
+          "sha512": "93a185627d9f94da543e1887b56ca6564ad7bc148a304626988517dd446f6ca4d493c646356b5debbeb156779823c724b55e377bc2c4484ede86856052277c3f",
+          "sha256": "2cde06d58ef2097c9bae902e446f2e3614bc76b863b8c5465a20054b37896039",
+          "sha1": "8d9bbcd3ccf084be70fd264518714af9a0997a55",
+          "md5": "028ad440b85e05e67b1b55375dafa4b6"
+        }
+      ]
+    },
+    {
+      "name": "iosArm64MetadataElements-published",
+      "attributes": {
+        "org.gradle.category": "library",
+        "org.gradle.jvm.environment": "non-jvm",
+        "org.gradle.usage": "kotlin-metadata",
+        "org.jetbrains.kotlin.native.target": "ios_arm64",
+        "org.jetbrains.kotlin.platform.type": "native"
+      },
+      "dependencies": [
+        {
+          "group": "org.jetbrains.kotlinx",
+          "module": "kotlinx-coroutines-core",
+          "version": {
+            "requires": "1.11.0"
+          }
+        },
+        {
+          "group": "org.jetbrains.kotlin",
+          "module": "kotlin-stdlib",
+          "version": {
+            "requires": "2.5.0"
+          }
+        },
+        {
+          "group": "org.jetbrains.kotlinx",
+          "module": "atomicfu",
+          "version": {
+            "requires": "0.33.0"
+          }
+        }
+      ],
+      "files": [
+        {
+          "name": "continuum-iosarm64-0.0.10-metadata.jar",
+          "url": "continuum-iosarm64-0.0.10-metadata.jar",
+          "size": 2421,
+          "sha512": "61c30c601a60023c3cdf18e78de0649e009f9a5ae436da3fba732527425c98ed11229f7a118f35054453931da8601ad7e1f235bf7450d74041d03ebfcfc020d2",
+          "sha256": "3e1daf21af61fca40089249ade7a148937669d7b4bcfe60892076dd3585faa81",
+          "sha1": "e397af9396c90ccccb26a5f282b9ad0cfdf5e426",
+          "md5": "45eadb0c4bb7f97abac23fe129f70fc3"
+        }
+      ]
+    }
+  ]
+}

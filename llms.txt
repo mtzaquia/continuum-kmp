@@ -1,22 +1,22 @@
 # Continuum for Kotlin
 
-Kotlin 0.0.10 pairs with Swift 3.0.0-beta.10. The shared runtime targets Android, JVM and Kotlin/Native for ARM64 iOS. Use Kotlin APIs in this repository.
+Kotlin 0.0.11 pairs with Swift 3.0.0-beta.11. The shared runtime targets Android, JVM and Kotlin/Native for ARM64 iOS. Use Kotlin APIs in this repository.
 
-- [Installation and examples](README.md) cover the GitHub-hosted Maven repository, io.github.mtzaquia:continuum:0.0.10, the JVM artifact and the optional io.github.mtzaquia.continuum Gradle plugin.
+- [Installation and examples](README.md) cover the GitHub-hosted Maven repository, io.github.mtzaquia:continuum:0.0.11, the JVM artifact and the optional io.github.mtzaquia.continuum Gradle plugin.
 - [Migration and release history](docs/migrating-from-0.0.2.md) describes changes from earlier Kotlin releases.
-- [Unreleased changes](CHANGELOG.md#unreleased) cover the composition input API after 0.0.10.
+- [Changes in 0.0.11](CHANGELOG.md#0011) cover the composition input API after 0.0.10.
 - [Accepted consumer calls](tests/api/Accepted.kt) and [rejected calls](tests/api/Rejected.kt) show the public capabilities and type restrictions.
 - [Reset ordering](src/commonTest/kotlin/ResetOrderingTest.kt) and [invalidation checks](src/commonTest/kotlin/InvalidationKeyTest.kt) exercise direct and identity-mapped buckets.
 
 ## Composition inputs
 
-On this checkout, use [loadForwarding](README.md#choose-when-to-forward-loads) on Input(source). Kotlin 0.0.10 still uses loads = false for observation only.
+In Kotlin 0.0.11, use [loadForwarding](README.md#choose-when-to-forward-loads) on Input(source). Kotlin 0.0.10 still uses loads = false for observation only.
 
 LoadForwarding.Always is the default. LoadForwarding.Skip observes without loading. LoadForwarding.IfUnavailable checks the source before optional() on each request. Stale values, values retained on refresh failure, empty collections and available null skip even a forced refresh. A failed initial load, reset or invalidation allows the next request through. All three observe values and failures.
 
 Skipped paths do not reserve a shared load. Participating mapped and nested paths share one load per source. Built-in sources receive the requested policy. Custom sources receive load(). Relationship forwarding controls only the root. Observed IDs still resolve and failed lookups can retry.
 
-By default, optional() supplies null when unavailable and forwards errors. On this checkout, [optional(ignoringErrors = true)](README.md#choose-which-errors-to-report) on a Source or Input keeps retained values and omits that path's errors before aggregation, mapping and publication. This includes all child errors or both root and lookup errors after resolving. Other paths and the enclosing transform still report errors. Skip mapFailures when no errors remain. Source state, observation, load forwarding and retries are unchanged.
+By default, optional() supplies null when unavailable and forwards errors. In Kotlin 0.0.11, [optional(ignoringErrors = true)](README.md#choose-which-errors-to-report) on a Source or Input keeps retained values and omits that path's errors before aggregation, mapping and publication. This includes all child errors or both root and lookup errors after resolving. Other paths and the enclosing transform still report errors. Skip mapFailures when no errors remain. Source state, observation, load forwarding and retries are unchanged.
 
 ## Invalidation
 

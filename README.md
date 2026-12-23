@@ -7,11 +7,11 @@ Use Continuum from Kotlin on Android, the JVM and ARM64 iOS devices and simulato
 - [Start with a bucket](#start-with-a-bucket) and [choose capabilities](#choose-capabilities).
 - [Load and persist data](#loading-and-persistence), [reset on invalidation](#reset-on-invalidation) and [page through collections](#pagination-and-indexed-snapshots).
 - [Declare typed edits](#typed-mutations), [map domain models](#map-a-bucket-to-a-domain-model) and [combine live inputs](#derived-values-and-relationships).
-- [Migrate from 0.0.2 and review Kotlin release history](docs/migrating-from-0.0.2.md) or [see unreleased changes](CHANGELOG.md#unreleased).
+- [Migrate from 0.0.2 and review Kotlin release history](docs/migrating-from-0.0.2.md) or [see the 0.0.11 changes](CHANGELOG.md#0011).
 
 ## Installation
 
-Use `0.0.10` for the runtime and optional Gradle plugin. The Kotlin patch number matches the Swift beta number. Kotlin `0.0.10` pairs with [Swift `3.0.0-beta.10`](https://github.com/mtzaquia/continuum/tree/v3.0.0-beta.10).
+Use `0.0.11` for the runtime and optional Gradle plugin. The Kotlin patch number matches the Swift beta number. Kotlin `0.0.11` pairs with [Swift `3.0.0-beta.11`](https://github.com/mtzaquia/continuum/tree/v3.0.0-beta.11).
 
 Upgrading from `0.0.9` or `0.0.3`? Move invalidation from local sources to [bucket keys](#reset-on-invalidation) and rebuild modules that call bucket factories. The [migration guide](docs/migrating-from-0.0.2.md) covers changes since `0.0.2`.
 
@@ -39,7 +39,7 @@ In an Android or Kotlin/JVM module's `build.gradle.kts`, add the dependency belo
 
 ```kotlin
 dependencies {
-    implementation("io.github.mtzaquia:continuum:0.0.10")
+    implementation("io.github.mtzaquia:continuum:0.0.11")
 }
 ```
 
@@ -48,7 +48,7 @@ For Kotlin Multiplatform, add the same dependency to `commonMain`.
 ```kotlin
 kotlin {
     sourceSets.commonMain.dependencies {
-        implementation("io.github.mtzaquia:continuum:0.0.10")
+        implementation("io.github.mtzaquia:continuum:0.0.11")
     }
 }
 ```
@@ -79,7 +79,7 @@ In the owning module's `build.gradle.kts`, add one line alongside your existing 
 
 ```kotlin
 plugins {
-    id("io.github.mtzaquia.continuum") version "0.0.10"
+    id("io.github.mtzaquia.continuum") version "0.0.11"
 }
 ```
 
@@ -102,7 +102,7 @@ For a JVM project, add the repository and the JVM artifact to `pom.xml`.
   <dependency>
     <groupId>io.github.mtzaquia</groupId>
     <artifactId>continuum-jvm</artifactId>
-    <version>0.0.10</version>
+    <version>0.0.11</version>
   </dependency>
 </dependencies>
 ```
@@ -492,7 +492,7 @@ Required inputs must be available before the transform runs. Use `source.optiona
 
 ### Choose which errors to report
 
-By default, `.optional()` forwards errors just like a required input. In the [unreleased API](CHANGELOG.md#unreleased), use `.optional(ignoringErrors = true)` when a failure should stay local to that source. For example, an author list can show names even when the avatar service is offline.
+By default, `.optional()` forwards errors just like a required input. Use `.optional(ignoringErrors = true)` when a failure should stay local to that source. For example, an author list can show names even when the avatar service is offline.
 
 ```kotlin
 val pictures = Input(avatars, loadForwarding = LoadForwarding.IfUnavailable)
@@ -509,7 +509,7 @@ The option filters only that input's errors from the composition and its updates
 
 ### Choose when to forward loads
 
-`loadForwarding` is [unreleased](CHANGELOG.md#unreleased). For [0.0.10](https://github.com/mtzaquia/continuum-kmp/blob/v0.0.10/README.md#derived-values-and-relationships), use `Input(source, loads = false)` for observation only.
+`loadForwarding` is available in [0.0.11](CHANGELOG.md#0011). For [0.0.10](https://github.com/mtzaquia/continuum-kmp/blob/v0.0.10/README.md#derived-values-and-relationships), use `Input(source, loads = false)` for observation only.
 
 A dashboard can refresh posts, fetch a profile only when missing and observe preferences loaded elsewhere. All three inputs keep observing values and errors.
 
@@ -585,8 +585,8 @@ The [shared tests](src/commonTest/kotlin) exercise direct buckets and identity-m
 To verify the publication, build a file-based Maven repository in `build/repo`, then run the [standalone consumer](tests/consumer). Its JVM and multiplatform modules apply the plugin. The Android app imports the generated JVM extension through its dependency on the networking module. Set `ANDROID_HOME` to your SDK for the standalone build.
 
 ```sh
-./gradlew -Pversion=0.0.10-local publish
-./gradlew -p tests/consumer -PcontinuumVersion=0.0.10-local \
+./gradlew -Pversion=0.0.11-local publish
+./gradlew -p tests/consumer -PcontinuumVersion=0.0.11-local \
   :network:run :app:testDebugUnitTest :app:assembleDebug \
   :shared:jvmTest :shared:compileCommonMainKotlinMetadata :shared:assembleAndroidMain \
   :shared:compileKotlinIosArm64 :shared:compileKotlinIosSimulatorArm64

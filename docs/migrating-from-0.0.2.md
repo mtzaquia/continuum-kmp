@@ -1,6 +1,6 @@
-# Migrate from 0.0.2 to 0.0.10
+# Migrate from 0.0.2 to 0.0.11
 
-Change the version of `io.github.mtzaquia:continuum` to `0.0.10` and rebuild modules that expose bucket types. The [Maven repository and platform coordinates](../README.md#installation) are unchanged. Keep `import com.mtzaquia.continuum.*`. If you want generated edit names, use the [optional Gradle plugin](../README.md#generate-mutation-calls) in the module that defines them.
+Change the version of `io.github.mtzaquia:continuum` to `0.0.11` and rebuild modules that expose bucket types. The [Maven repository and platform coordinates](../README.md#installation) are unchanged. Keep `import com.mtzaquia.continuum.*`. If you want generated edit names, use the [optional Gradle plugin](../README.md#generate-mutation-calls) in the module that defines them.
 
 If you already use `0.0.3` or `0.0.9`, update the runtime and optional plugin together. Review [callback dispatch](#check-callback-dispatch) and move invalidation to the bucket. The `resolving` signature is unchanged.
 
@@ -10,7 +10,7 @@ Start with bucket declarations and mutation callers. Existing `Source<T>` reader
 
 Prefer an inferred bucket type in the repository. Accept the narrowest [capability](../README.md#choose-capabilities) at the screen boundary.
 
-| In 0.0.2 | In 0.0.10 |
+| In 0.0.2 | In 0.0.11 |
 | --- | --- |
 | `Bucket<T, Op, R>` | `Bucket<T, R>` for a general bucket. Keep the concrete mutable type to expose edits. |
 | `RemoteBucket<T, Nothing>` | `RemoteBucket<T>` or `Source<T>` for a reader |
@@ -117,9 +117,13 @@ In `0.0.9`, a reset waited for an active write before clearing memory and could 
 
 Use `mapInput` and `mapOutput` on an individual bound call to adapt the editor's types independently of the snapshot. See the [JVM repository](../tests/consumer/network/src/main/kotlin/Network.kt) and [Android editor](../tests/consumer/app/src/main/kotlin/Screen.kt). Compositions share loads across original and mapped inputs. Relationship selectors run on the mapped items. A full remote refresh invalidates related lookups even when the root still compares equal.
 
+## Update composition inputs
+
+Replace `loads = false` with `loadForwarding = LoadForwarding.Skip`. Omit `loads = true` to keep the default. Choose [`LoadForwarding.IfUnavailable`](../README.md#choose-when-to-forward-loads) when a refresh should load only missing data. Plain `.optional()` forwards errors. Use [`.optional(ignoringErrors = true)`](../README.md#choose-which-errors-to-report) to keep one input’s failures out of the composition. Rebuild modules that call `Input(source)` or `.optional()`.
+
 ## Kotlin and Swift
 
-Starting with `0.0.9`, Kotlin uses the Swift beta number as its patch number. Kotlin `0.0.10` pairs with [Swift 3.0.0-beta.10](https://github.com/mtzaquia/continuum/tree/v3.0.0-beta.10). The Kotlin library targets Android, JVM and Kotlin/Native for iOS. The Swift package has its own distribution and API.
+Starting with `0.0.9`, Kotlin uses the Swift beta number as its patch number. Kotlin `0.0.11` pairs with [Swift 3.0.0-beta.11](https://github.com/mtzaquia/continuum/tree/v3.0.0-beta.11). The Kotlin library targets Android, JVM and Kotlin/Native for iOS. The Swift package has its own distribution and API.
 
 - Use imported extension properties for named calls, `where` constraints for multiple capabilities and `IdentifiedList` with an explicit selector for ID lookup.
 - `snapshots` exposes conflated state, including idle. `updates` skips initial idle and preserves reset boundaries. Declare [composition inputs](../README.md#derived-values-and-relationships) explicitly and use `Input(stateFlow)` for observable preferences.
@@ -129,6 +133,7 @@ Starting with `0.0.9`, Kotlin uses the Swift beta number as its patch number. Ko
 
 | Version | Changes |
 | --- | --- |
+| [0.0.11](../CHANGELOG.md#0011) | Choose when to forward loads and which optional inputs report errors. |
 | [0.0.10](https://github.com/mtzaquia/continuum-kmp/tree/v0.0.10) | Bucket keys replace local invalidation flows. Resets clear immediately, revoke queued edits and discard old results across mapped views, compositions and relationships. |
 | [0.0.9](https://github.com/mtzaquia/continuum-kmp/tree/v0.0.9) | Relationship resolvers run on background workers. Distinct IDs can resolve concurrently, with errors selected in root order. |
 | [0.0.3](https://github.com/mtzaquia/continuum-kmp/tree/v0.0.3) | Added bound mutations, optional code generation, mapped views, explicit validation, custom store invalidation and operation tracing. Storage and endpoint callbacks run on background workers. |

@@ -10,6 +10,8 @@ data class ResolvedSnapshot<out Root, ID, out Related>(val root: Root, val relat
 
 /**
  * [scope] owns observation and lookups independently of any one load caller.
+ * [LoadForwarding] controls only the root load. Observed IDs still resolve and
+ * a later composition load can retry failed lookups even when the root is skipped.
  * [resolve] runs on [Dispatchers.Default] and may run concurrently for distinct IDs.
  * If several lookups fail, the first ID in root order determines the error.
  */

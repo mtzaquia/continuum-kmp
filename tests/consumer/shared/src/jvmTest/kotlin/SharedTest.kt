@@ -6,6 +6,28 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 
 class SharedTest {
+    @Test fun missingAvatarsDoNotHideAuthors() = runBlocking {
+        val authors = Bucket(LocalSource.memory(listOf("Ada", "Grace")))
+        var online = false
+        val avatars = Bucket(RemoteSource.snapshot {
+            check(online) { "offline" }
+            mapOf("Ada" to "ada.png")
+        })
+        val pictures = Input(avatars, loadForwarding = LoadForwarding.IfUnavailable)
+            .optional(ignoringErrors = true)
+        Composition(authors, pictures) { names, images ->
+            names.map { name -> name to images?.get(name) }
+        }.use { rows ->
+            rows.load()
+            assertEquals("offline", avatars.error?.message)
+            assertNull(rows.error)
+            assertEquals(listOf("Ada" to null, "Grace" to null), rows.value.get())
+            online = true
+            rows.load()
+            assertEquals(listOf("Ada" to "ada.png", "Grace" to null), rows.value.get())
+        }
+    }
+
     @Test fun relationshipResolversLeaveTheOwnerThread() = runBlocking {
         withTimeout(10_000) {
             val caller = Thread.currentThread()

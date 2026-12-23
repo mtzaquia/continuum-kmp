@@ -41,8 +41,9 @@ internal fun <T> CompositionInput<T>.asInput(): Input<T> = when (this) {
     is Source<T> -> Input(this)
 }
 
-/** Supply null when the source is unavailable, while preserving any load error. */
-fun <T> Source<T>.optional(): Input<T?> = Input(this).optional()
+/** Shorthand for [Input.optional] with the default load forwarding rule. */
+fun <T> Source<T>.optional(ignoringErrors: Boolean = false): Input<T?> =
+    Input(this).optional(ignoringErrors)
 
 /** Pair the latest available values. A change to either side can update the pair. */
 fun <T, U> CompositionInput<T>.combine(other: CompositionInput<U>): Input<Pair<T, U>> =
@@ -59,10 +60,16 @@ class Input<out T> internal constructor(
 
     constructor(state: StateFlow<T>) : this({ Signal(Update(Availability.Available(state.value))) }, state, {})
 
-    fun optional(): Input<T?> = Input(invalidation, {
+    /**
+     * Supply the current value or null when unavailable. Errors are forwarded by default.
+     * Set [ignoringErrors] to omit this input's errors, including nested and relationship
+     * failures, before aggregation. Observation, loading and the source itself are unchanged.
+     */
+    fun optional(ignoringErrors: Boolean = false): Input<T?> = Input(invalidation, {
         val state = read()
-        val value = state.update.value.getOrNull()
-        Signal(Update(Availability.Available(value), state.update.error), errors = state.errors)
+        val value = Availability.Available(state.update.value.getOrNull())
+        if (ignoringErrors) Signal(Update(value))
+        else Signal(Update(value, state.update.error), errors = state.errors)
     }, changes, load)
 
     private fun combinedInvalidation(other: Input<*>): (() -> Long)? {
@@ -91,10 +98,12 @@ class Input<out T> internal constructor(
 }
 
 /**
- * Built-in sources share the load session and policy. A custom [Source] receives
- * [Source.load] for every policy. Use the update and load overload to forward a policy.
+ * Observe [source] and decide on each load whether to forward the request.
+ * [LoadForwarding.IfUnavailable] checks the source before [Input.optional] supplies a fallback.
+ * Participating built-in sources share the load session and policy. A custom [Source]
+ * receives [Source.load] for every policy. Use the update and load overload to forward a policy.
  */
-fun <T> Input(source: Source<T>, loads: Boolean = true): Input<T> {
+fun <T> Input(source: Source<T>, loadForwarding: LoadForwarding = LoadForwarding.Always): Input<T> {
     val signal = when (source) {
         is Bucket<T, *> -> source.signal
         is MappedBucket<T, *> -> source.signal
@@ -108,7 +117,13 @@ fun <T> Input(source: Source<T>, loads: Boolean = true): Input<T> {
         else -> null
     }
     return Input(invalidation, { signal?.value ?: Signal(source.snapshots.value) }, signal ?: source.snapshots) { session ->
-        if (loads) session.visit(owner) {
+        // A skipped path must leave this identity available to a sibling.
+        val forward = when (loadForwarding) {
+            LoadForwarding.Always -> true
+            LoadForwarding.IfUnavailable -> !source.isLoaded
+            LoadForwarding.Skip -> false
+        }
+        if (forward) session.visit(owner) {
             when (owner) {
                 is Composition<*> -> owner.load(session)
                 is Bucket<*, *> -> owner.loadForComposition(session.policy)

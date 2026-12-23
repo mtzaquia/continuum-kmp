@@ -39,7 +39,8 @@ fun main() = runBlocking {
         check(source.value.get().name == saved)
         source.markStale()
         check(name.value.get() == saved)
-        Composition(source, name) { dto, current -> dto.name == current }.use { consistent ->
+        val currentName = Input(name, loadForwarding = LoadForwarding.IfUnavailable)
+        Composition(source, currentName) { dto, current -> dto.name == current }.use { consistent ->
             consistent.load()
             check(consistent.value.get())
             check(name.value.get() == saved)

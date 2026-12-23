@@ -177,15 +177,95 @@ class CompositionParityTest {
     }
 
     @Test fun sourceErrorsPrecedeTransformFailuresAndRecoverTogether() = scenario {
-        val required = External(Update(Available(1), IllegalStateException("a")))
-        val optional = External(Update<Int>(error = IllegalStateException("b")))
-        Composition(required.input(), optional.input().optional()) { x, y -> x + checkNotNull(y) { "c" } }.use {
-            assertEquals(listOf("a", "b", "c"), assertIs<CompositionError>(it.error).errors.map { e -> e.message })
-            assertFalse(it.isLoaded)
-            required.snapshots.value = Update(Available(1))
-            optional.snapshots.value = Update(Available(2))
-            it.load()
-            assertEquals(Update(Available(3)), it.snapshots.value)
+        for (ignore in listOf(false, true)) {
+            val required = External(Update(Available(1), IllegalStateException("a")))
+            val optional = External(Update<Int>(error = IllegalStateException("b")))
+            val extra = optional.input().optional(ignoringErrors = ignore)
+            Composition(required.input(), extra) { x, y -> x + checkNotNull(y) { "c" } }.use {
+                val expected = if (ignore) listOf("a", "c") else listOf("a", "b", "c")
+                assertEquals(expected, assertIs<CompositionError>(it.error).errors.map { e -> e.message })
+                assertFalse(it.isLoaded)
+                required.snapshots.value = Update(Available(1))
+                optional.snapshots.value = Update(Available(2))
+                it.load()
+                assertEquals(Update(Available(3)), it.snapshots.value)
+            }
+        }
+    }
+
+    @Test fun ignoringAChildFiltersItsEntireErrorListBeforeParentMapping() = scenario {
+        fun failed(name: String) = External(Update<Int>(error = IllegalStateException(name))).input()
+        val first = failed("first")
+        val second = failed("second")
+        val third = failed("third")
+        val mapped = IllegalStateException("child")
+        Composition(first, second.optional(), mapFailures = { mapped }) { x, y -> x + (y ?: 0) }.use { child ->
+            assertSame(mapped, child.error)
+            for (ignore in listOf(false, true)) {
+                val input = child.optional(ignoringErrors = ignore)
+                Composition(input, third.optional(), mapFailures = { failures ->
+                    IllegalStateException(failures.joinToString { it.message.orEmpty() })
+                }) { a, b -> (a ?: 0) + (b ?: 0) }.use { parent ->
+                    val expected = if (ignore) "third" else "first, second, third"
+                    assertEquals(expected, parent.updates.first().error?.message)
+                    assertEquals(0, parent.value.get())
+                }
+            }
+        }
+    }
+
+    @Test fun ignoredInitialFailureStillAllowsConditionalRetriesResetAndKeyChanges() = bucketScenario {
+        val generation = MutableStateFlow(0)
+        var calls = 0
+        val remote = RemoteSource.snapshot<Int?> {
+            if (++calls == 1) error("offline")
+            if (calls == 3) null else 7
+        }
+        Bucket(remote, invalidationKey = generation).use { owner ->
+            val bucket = owner.tested(::Mapped)
+            val input: Input<Int?> = Input(bucket, LoadForwarding.IfUnavailable).optional(ignoringErrors = true)
+            Composition(input, mapFailures = { fail("Unexpected errors: $it") }) { it ?: -1 }.use { result ->
+                result.load()
+                assertEquals("offline", bucket.error?.message)
+                assertEquals(Update(Available(-1)), result.updates.first())
+                result.load()
+                assertNull(bucket.error)
+                assertEquals(Update(Available(7)), result.snapshots.value)
+                result.load(CompositionLoadPolicy.RemoteWhenAvailable)
+                assertEquals(2, calls)
+
+                generation.value++
+                assertEquals(Update(Available(-1)), result.snapshots.value)
+                result.load()
+                assertEquals(Available(null), bucket.value)
+                result.load(CompositionLoadPolicy.RemoteWhenAvailable)
+                assertEquals(3, calls)
+                bucket.reset()
+                result.load()
+                assertEquals(4, calls)
+                assertEquals(Update(Available(7)), result.snapshots.value)
+            }
+        }
+    }
+
+    @Test fun ignoredRefreshFailureKeepsTheValueAndOtherPathsStillReportTheError() = bucketScenario {
+        var calls = 0
+        val remote = RemoteSource.snapshot {
+            if (++calls == 1) error("offline")
+            9
+        }
+        val bucket = Bucket(remote, LocalSource.memory(7)).tested(::Mapped)
+        Composition(bucket.optional(ignoringErrors = true)) { it ?: -1 }.use { quiet ->
+            Composition(quiet, bucket.optional()) { a, b -> a + (b ?: 0) }.use { parent ->
+                parent.load(CompositionLoadPolicy.RemoteWhenAvailable)
+                assertEquals(1, calls)
+                assertEquals(Update(Available(7)), quiet.updates.first())
+                assertEquals(14, parent.value.get())
+                assertSame(assertNotNull(bucket.error), assertIs<CompositionError>(parent.error).errors.single())
+                bucket.load(LoadPolicy.Remote)
+                quiet.snapshots.first { it == Update(Available(9)) }
+                parent.snapshots.first { it == Update(Available(18)) }
+            }
         }
     }
 

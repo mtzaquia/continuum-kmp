@@ -85,6 +85,7 @@ private suspend fun consumer(scope: CoroutineScope) {
     val failure: Throwable? = source.error
     val snapshot: Update<String?> = source.snapshots.value
     val nullable: Input<String?> = Input(local).optional()
+    val quiet: Input<String?> = source.optional(ignoringErrors = true)
     val single: Bucket<String?, LoadingKind.Remote> = Bucket(remote = RemoteSource.snapshot { value })
     single.load(LoadPolicy.Remote)
 
@@ -141,15 +142,17 @@ private suspend fun consumer(scope: CoroutineScope) {
     val selection: Availability<Post> = view[7]
     view.load()
     if (view.pagination.hasNextPage) view.loadNext()
-    Composition(Input(readOnly)) { it.size }.use { composition ->
+    Composition(Input(readOnly, loadForwarding = LoadForwarding.Always)) { it.size }.use { composition ->
         val derived: Source<Int> = composition
         derived.load()
         val progress: StateFlow<Boolean> = derived.loading
+        val count: Input<Int?> = Input(derived, loadForwarding = LoadForwarding.IfUnavailable)
+            .optional(ignoringErrors = true)
     }
     val observed = Input(id = view, update = view.snapshots) { policy ->
         if (policy == CompositionLoadPolicy.Automatic) view.load()
     }
-    val relation = Input(indexed).resolving(scope, Post::id) { it.toString() }
+    val relation = Input(indexed, loadForwarding = LoadForwarding.Skip).resolving(scope, Post::id) { it.toString() }
     Composition(relation, nullable) { pair, title -> pair.root.filter { it.title == title } }.close()
     val joined = view.resolving(scope, Post::id) { it.toString() }
     Composition(view, source.optional(), joined) { posts, title, pair ->

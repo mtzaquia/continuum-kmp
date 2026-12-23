@@ -27,7 +27,7 @@ class InvalidationKeyTest {
             val bucket = owner.tested(::Mapped)
             bucket.load()
             val indexed = Mapped(owner) { IdentifiedList(it) { id -> id } }
-            Composition(Input(indexed, loads = false)) { it.size }.use { count ->
+            Composition(Input(indexed, loadForwarding = LoadForwarding.Skip)) { it.size }.use { count ->
                 Composition(count.optional()) { it ?: -1 }.use { parent ->
                     assertEquals(1, parent.value.get())
                     val page = async { bucket.loadNext() }

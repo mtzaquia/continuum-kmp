@@ -16,6 +16,10 @@ private suspend fun invalid() {
     LocalSource.read({ Availability.Available(1) }, invalidations = events) { Availability.Unavailable } // reject
     PaginatedLocalSource.list<Int>(invalidations = events) // reject
     val local = Bucket<Int>()
+    Input(local, loads = false) // reject
+    Input(local, true) // reject
+    Input(local, ignoringErrors = true) // reject
+    Composition(local, ignoringErrors = true) { it } // reject
     val named = Bucket(LocalSource.memory(0), mutations = ::Edits)
     val mapped = Mapped(named) { it.toString() }
     val readOnly: Source<Int> = named

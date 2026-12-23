@@ -7,7 +7,7 @@ Use Continuum from Kotlin on Android, the JVM and ARM64 iOS devices and simulato
 - [Start with a bucket](#start-with-a-bucket) and [choose capabilities](#choose-capabilities).
 - [Load and persist data](#loading-and-persistence), [reset on invalidation](#reset-on-invalidation) and [page through collections](#pagination-and-indexed-snapshots).
 - [Declare typed edits](#typed-mutations), [map domain models](#map-a-bucket-to-a-domain-model) and [combine live inputs](#derived-values-and-relationships).
-- [Migrate from 0.0.2 and review Kotlin release history](docs/migrating-from-0.0.2.md).
+- [Migrate from 0.0.2 and review Kotlin release history](docs/migrating-from-0.0.2.md) or [see unreleased changes](CHANGELOG.md#unreleased).
 
 ## Installation
 
@@ -488,9 +488,55 @@ summary.error?.let { println("Could not load the summary") }
 summary.close()
 ```
 
-Required inputs must be available before the transform runs. Use `source.optional()` to supply null when absent and `Input(source, loads = false)` for observation only. For more than three inputs, group two with `a.combine(b)`. Either side can change while the other retains its latest value.
+Required inputs must be available before the transform runs. Use `source.optional()` to supply null when absent. For more than three inputs, group two with `a.combine(b)`. Either side can change while the other retains its latest value.
 
-A load visits each shared source once per graph. A mapped view forwards the selected policy and shares a load with the original bucket when both are inputs. Source and transform errors are grouped in `CompositionError` or mapped with `mapFailures`. Built-in buckets and compositions receive the requested policy. A custom `Source` receives plain `load()` for every policy, even `CompositionLoadPolicy.Local`. To handle the policy explicitly, pass a `StateFlow<Update<T>>` and a callback.
+### Choose which errors to report
+
+By default, `.optional()` forwards errors just like a required input. In the [unreleased API](CHANGELOG.md#unreleased), use `.optional(ignoringErrors = true)` when a failure should stay local to that source. For example, an author list can show names even when the avatar service is offline.
+
+```kotlin
+val pictures = Input(avatars, loadForwarding = LoadForwarding.IfUnavailable)
+    .optional(ignoringErrors = true)
+val rows = Composition(authors, pictures) { names, images ->
+    names.map { name -> name to images?.get(name) }
+}
+rows.load()
+```
+
+If the first request fails, `images` is null, `avatars.error` still reports the failure and the next `rows.load()` can retry. If a refresh fails with cached avatars, the transform keeps receiving those images. The [example](tests/consumer/shared/src/jvmTest/kotlin/SharedTest.kt) also shows recovery. Use `avatars.optional(ignoringErrors = true)` for default load forwarding. A nullable source still supplies a single nullable value.
+
+The option filters only that input's errors from the composition and its updates. Ignoring a child composition omits all its underlying errors. Other paths to the same source still report failures. The remaining errors appear in declaration order, followed by any error from the transform. The default `CompositionError` groups them. A custom `mapFailures` runs only when errors remain.
+
+### Choose when to forward loads
+
+`loadForwarding` is [unreleased](CHANGELOG.md#unreleased). For [0.0.10](https://github.com/mtzaquia/continuum-kmp/blob/v0.0.10/README.md#derived-values-and-relationships), use `Input(source, loads = false)` for observation only.
+
+A dashboard can refresh posts, fetch a profile only when missing and observe preferences loaded elsewhere. All three inputs keep observing values and errors.
+
+```kotlin
+val dashboard = Composition(
+    posts,
+    Input(profile, loadForwarding = LoadForwarding.IfUnavailable).optional(),
+    Input(preferences, loadForwarding = LoadForwarding.Skip),
+) { items, user, settings ->
+    Dashboard(items, user, settings)
+}
+dashboard.load(CompositionLoadPolicy.RemoteWhenAvailable)
+```
+
+| Forwarding rule | What happens when the composition loads |
+| --- | --- |
+| `LoadForwarding.Always` (default) | Pass along every request. An automatic load can still reuse fresh data. Passing a source directly uses this rule. |
+| `LoadForwarding.IfUnavailable` | Pass along the requested policy only when the source has no snapshot. |
+| `LoadForwarding.Skip` | Leave loading to another caller. A required input still needs a value before the transform can run. |
+
+`IfUnavailable` checks the source on each request, before `.optional()` supplies a fallback. A nested composition uses its own output. Stale data, a value retained after a refresh error, an empty collection and an available `null` all skip even a forced refresh. After a failed first load, reset or invalidation, the next request can load the source again.
+
+A skipped input leaves other paths free to load the same source. Participating paths share one load per request, including paths through mapped buckets and nested compositions.
+
+### Forward a policy to a custom source
+
+Built-in buckets and compositions receive the requested policy. A participating custom `Source` receives plain `load()` for every policy, even `CompositionLoadPolicy.Local`. To handle the policy explicitly, pass a `StateFlow<Update<T>>` and a callback.
 
 ```kotlin
 val input = Input(id = repository, update = repository.snapshots) { policy ->
@@ -499,6 +545,8 @@ val input = Input(id = repository, update = repository.snapshots) { policy ->
 ```
 
 Use the same object as `id` to share one load across inputs. Separate inputs load independently by default. A local policy alone cannot prevent network access in a custom callback or a relationship resolver.
+
+### Resolve relationships
 
 ```kotlin
 val resolved = posts.resolving(scope, Post::id) { id -> api.comments(id) }
@@ -510,9 +558,13 @@ rows.load()
 
 [Relationships](src/commonMain/kotlin/Relationships.kt) run the resolver on `Dispatchers.Default`. Lookups for distinct IDs can overlap, so use a concurrency-safe client. A repeated ID shares one lookup. For a mapped collection, `cards.resolving(scope, Card::id) { id -> api.comments(id) }` selects IDs from the converted cards.
 
+With `Input(posts, loadForwarding = LoadForwarding.Skip).resolving(scope, Post::id) { id -> api.comments(id) }`, the rule applies only to loading posts. Observed IDs still trigger lookups, and `rows.load()` can retry failed lookups without refreshing posts.
+
 The supplied scope owns the lookups. Cancelling one waiting load leaves shared work running. Removing an ID evicts its lookup. A reset clears the relationship, and a full remote refresh invalidates the cache even when the root still compares equal.
 
 A pending replacement keeps the last complete pair visible. If multiple lookups fail, the error comes from the first failing ID in root order, regardless of completion order. Reloading retries failed IDs and reuses successful lookups for the same root.
+
+Use [`resolved.optional(ignoringErrors = true)`](#choose-which-errors-to-report) to omit both root and lookup errors from this input. The relationship still retries failed lookups when you load it again.
 
 Composition still serializes its synchronous transform and publication under its own lock. Kotlin provides no UI thread guarantee for transforms. Keep them free of UI work and collect the resulting snapshots on the UI dispatcher when updating a screen.
 
@@ -533,14 +585,14 @@ The [shared tests](src/commonTest/kotlin) exercise direct buckets and identity-m
 To verify the publication, build a file-based Maven repository in `build/repo`, then run the [standalone consumer](tests/consumer). Its JVM and multiplatform modules apply the plugin. The Android app imports the generated JVM extension through its dependency on the networking module. Set `ANDROID_HOME` to your SDK for the standalone build.
 
 ```sh
-./gradlew publish
-./gradlew -p tests/consumer -PcontinuumVersion=0.0.10 \
+./gradlew -Pversion=0.0.10-local publish
+./gradlew -p tests/consumer -PcontinuumVersion=0.0.10-local \
   :network:run :app:testDebugUnitTest :app:assembleDebug \
   :shared:jvmTest :shared:compileCommonMainKotlinMetadata :shared:assembleAndroidMain \
   :shared:compileKotlinIosArm64 :shared:compileKotlinIosSimulatorArm64
 ```
 
-Pass `-PcontinuumRepo=<url>` to the second command to test a hosted repository. Use `./gradlew publishToMavenLocal` to install the modules for projects using `mavenLocal()`.
+The local version keeps unreleased code separate from published artifacts. To test a hosted version, use the consumer from its matching tag and pass `-PcontinuumRepo=<url>` and `-PcontinuumVersion=<version>` to the second command. Use `./gradlew publishToMavenLocal` to install the modules for projects using `mavenLocal()`.
 
 ## Diagnostics
 

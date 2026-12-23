@@ -88,6 +88,59 @@ class RelationshipParityTest {
         }
     }
 
+    @Test fun skippedRootStillResolvesObservedIdsAndRetriesFailures() = bucketRelationships { owner ->
+        for (rule in listOf(LoadForwarding.Skip, LoadForwarding.IfUnavailable)) {
+            var loads = 0
+            var lookups = 0
+            val posts = Bucket(RemoteSource.snapshot { loads++; listOf(1) }).tested(::Mapped)
+            val authors = Input(posts, loadForwarding = rule).resolving(owner, { it }) { id ->
+                if (++lookups == 1) error("retry")
+                id
+            }
+            Composition(authors.optional()) { it?.related?.get(1) ?: 0 }.use { rows ->
+                rows.load(CompositionLoadPolicy.RemoteWhenAvailable)
+                if (rule == LoadForwarding.Skip) {
+                    assertEquals(0, loads)
+                    assertEquals(0, rows.value.get())
+                    posts.load()
+                }
+                rows.snapshots.first { it.error != null }
+                rows.load(CompositionLoadPolicy.RemoteWhenAvailable)
+                assertEquals(1, rows.value.get())
+                assertNull(rows.error)
+                assertEquals(1, loads)
+                assertEquals(2, lookups)
+            }
+        }
+    }
+
+    @Test fun optionalRelationshipCanOmitBothRootAndLookupErrorsAndRetry() = bucketRelationships { owner ->
+        var loads = 0
+        var lookups = 0
+        val posts = Bucket(RemoteSource.snapshot {
+            if (++loads == 1) error("root")
+            listOf(1)
+        }).tested(::Mapped)
+        val authors = Input(posts, LoadForwarding.IfUnavailable).resolving(owner, { it }) { id ->
+            if (++lookups == 1) error("lookup")
+            id
+        }
+        Composition(authors.optional()) { it?.related?.get(1) ?: 0 }.use { reporting ->
+            Composition(authors.optional(ignoringErrors = true)) { it?.related?.get(1) ?: 0 }.use { quiet ->
+                for (failure in listOf("root", "lookup")) {
+                    quiet.load(CompositionLoadPolicy.RemoteWhenAvailable)
+                    reporting.snapshots.first { it.error?.message == failure }
+                    assertEquals(Update(Available(0)), quiet.updates.first())
+                }
+                quiet.load(CompositionLoadPolicy.RemoteWhenAvailable)
+                assertEquals(Update(Available(1)), quiet.snapshots.value)
+                reporting.snapshots.first { it == Update(Available(1)) }
+                assertEquals(2, loads)
+                assertEquals(2, lookups)
+            }
+        }
+    }
+
     @Test fun remoteMutationRefreshResolvesUnchangedRootIdsAgain() = bucketRelationships { owner ->
         val root = Bucket(RemoteSource.snapshot { listOf(1) }) { remote { _: Unit -> Unit } }.tested(::Mapped)
         var calls = 0

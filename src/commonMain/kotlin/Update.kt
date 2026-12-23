@@ -34,6 +34,19 @@ data class Update<out T>(
     internal val idle get() = !value.isAvailable && error == null
 }
 
+/** When an input requests a load. All three options keep observing values and errors. */
+enum class LoadForwarding {
+    /** Forward every request. An automatic load may still reuse a fresh snapshot. */
+    Always,
+
+    /** Forward only while the source has no snapshot, even for a forced refresh. */
+    IfUnavailable,
+
+    /** Observe the source without requesting a load through this input. */
+    Skip,
+}
+
+/** How a composition loads the inputs that participate in this request. */
 enum class CompositionLoadPolicy { Automatic, Local, RemoteWhenAvailable }
 
 /** Read and load a bucket or composition without exposing mutation or reset. */

@@ -176,7 +176,7 @@ class CompositionTest {
     @Test fun observeOnlyInputDoesNotTriggerLoad() = bucketScenario {
         var requests = 0
         val bucket = Bucket(remote = RemoteSource.snapshot { ++requests }).tested(::Mapped)
-        Composition(Input(bucket, loads = false).optional()) { it ?: 0 }.use {
+        Composition(Input(bucket, loadForwarding = LoadForwarding.Skip).optional()) { it ?: 0 }.use {
             it.load()
             assertEquals(0, requests)
             bucket.load()
